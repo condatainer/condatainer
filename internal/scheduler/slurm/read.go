@@ -262,14 +262,25 @@ func parseSlurmResources(directives []string) (*model.ResourceSpec, []string, er
 		}
 	}
 
+	// A total and a share for each rank give the number of ranks.
+	if gpuTotalStr != "" && gpuPerTaskStr != "" && !hasTotalNtasks && !hasNtasksPerNode {
+		total, errTotal := parseSlurmGpu(gpuTotalStr)
+		each, errEach := parseSlurmGpu(gpuPerTaskStr)
+		if errTotal == nil && errEach == nil && each.Count > 0 && total.Count%each.Count == 0 {
+			totalNtasks, hasTotalNtasks = total.Count/each.Count, true
+		}
+	}
+
 	// 2. GPU Resolution
+	gpuOfAllNodes := false
+	// Slurm spreads several ranks with no node count as it likes, so their GPUs keep the form they were asked for in.
 	switch {
 	case gpuGresStr != "":
 		gpu, err := parseSlurmGpu(gpuGresStr)
 		if err != nil {
 			return nil, directives, fmt.Errorf("invalid --gres value %q: %w", gpuGresStr, err)
 		}
-		if rs.Nodes <= 0 {
+		if rs.Nodes <= 0 && totalNtasks <= 1 {
 			rs.Nodes = 1
 		}
 		rs.Gpu = gpu
@@ -278,7 +289,7 @@ func parseSlurmResources(directives []string) (*model.ResourceSpec, []string, er
 		if err != nil {
 			return nil, directives, fmt.Errorf("invalid --gpus-per-node value %q: %w", gpuPerNodeStr, err)
 		}
-		if rs.Nodes <= 0 {
+		if rs.Nodes <= 0 && totalNtasks <= 1 {
 			rs.Nodes = 1
 		}
 		rs.Gpu = gpu
@@ -288,18 +299,17 @@ func parseSlurmResources(directives []string) (*model.ResourceSpec, []string, er
 			return nil, directives, fmt.Errorf("invalid --gpus value %q: %w", gpuTotalStr, err)
 		}
 		switch {
-		case rs.Nodes <= 0 && totalNtasks <= 1:
+		case rs.Nodes <= 0 && (totalNtasks > 1 || !hasTotalNtasks && ntasksPerGpu*gpu.Count > 1):
+			gpu.Per = model.GpuPerJob
+		case rs.Nodes <= 0:
 			// One process uses the GPUs of one node only, so they are all on it.
 			rs.Nodes = 1
-		case rs.Nodes <= 0:
-			// Several ranks and no node count: that many nodes with 1 GPU each.
-			rs.Nodes = gpu.Count
-			gpu.Count = 1
 		default:
 			if gpu.Count%rs.Nodes != 0 {
 				return nil, directives, fmt.Errorf("--gpus=%d not divisible by --nodes=%d", gpu.Count, rs.Nodes)
 			}
 			gpu.Count /= rs.Nodes
+			gpuOfAllNodes = true
 		}
 		rs.Gpu = gpu
 	}
@@ -324,31 +334,25 @@ func parseSlurmResources(directives []string) (*model.ResourceSpec, []string, er
 		}
 	} else if hasNtasksPerGpu {
 		if rs.Gpu != nil {
-			rs.Ranks = ntasksPerGpu * (rs.Nodes * rs.Gpu.Count)
+			rs.Ranks = ntasksPerGpu * max(rs.Nodes, 1) * rs.Gpu.Count
 		} else {
 			return nil, directives, errors.New("--ntasks-per-gpu requires a GPU spec")
 		}
 	} else if hasNtasksPerNode {
 		rs.RanksPerNode = ntasksPerNode
 	}
+	if gpuOfAllNodes && rs.IsMPI() {
+		rs.Gpu.Count, rs.Gpu.Per = rs.Gpu.Count*rs.Nodes, model.GpuPerJob
+	}
 
-	// Back-calculate GPUs if --gpus-per-task was used
+	// GPUs for each rank. One rank has those of its node.
 	if gpuPerTaskStr != "" {
 		gpu, err := parseSlurmGpu(gpuPerTaskStr)
 		if err != nil {
 			return nil, directives, fmt.Errorf("invalid --gpus-per-task value %q: %w", gpuPerTaskStr, err)
 		}
-		if rs.Nodes > 0 {
-			// e.g. nodes=2, total tasks=8 => ranksPerNode=4.
-			// gpusPerNode = gpusPerTask * ranksPerNode
-			ranksUsed := rs.RanksPerNode
-			if ranksUsed == 0 && rs.Ranks > 0 {
-				ranksUsed = rs.Ranks / rs.Nodes
-			}
-			if ranksUsed == 0 {
-				ranksUsed = 1 // Safe fallback
-			}
-			gpu.Count *= ranksUsed
+		if rs.IsMPI() {
+			gpu.Per = model.GpuPerRank
 		}
 		rs.Gpu = gpu
 	}
@@ -360,14 +364,28 @@ func parseSlurmResources(directives []string) (*model.ResourceSpec, []string, er
 		if rs.Gpu == nil {
 			return nil, directives, errors.New("--cpus-per-gpu requires a GPU spec")
 		}
-		rs.CpusPerRank = cpusPerGpu * rs.Gpu.Count
+		gpus, perNode := rs.GpusPerNode()
+		perNode = perNode && rs.Nodes > 0
+		if !perNode {
+			gpus = rs.Gpu.Count
+		}
+		rs.CpusPerRank = cpusPerGpu * gpus
+		if rs.Nodes <= 0 && rs.Gpu.Per == model.GpuPerNode && rs.IsMPI() {
+			return nil, directives, errors.New("--cpus-per-gpu with several ranks and GPUs per node requires --nodes")
+		}
+		if rs.Gpu.Per == model.GpuPerJob && !perNode {
+			if rs.CpusPerRank%rs.Ranks != 0 {
+				return nil, directives, fmt.Errorf("--cpus-per-gpu=%d with %d GPUs does not divide over %d ranks", cpusPerGpu, rs.Gpu.Count, rs.Ranks)
+			}
+			rs.CpusPerRank /= rs.Ranks
+		}
 		// If MPI tasks spread things out, we need to divide CPUs evenly among tasks
 		// on that node. If RanksPerNode is defined, we divide.
 		ranksUsed := rs.RanksPerNode
 		if ranksUsed == 0 && rs.Nodes > 0 && rs.Ranks > 0 {
 			ranksUsed = rs.Ranks / rs.Nodes
 		}
-		if ranksUsed > 0 {
+		if ranksUsed > 0 && (perNode || rs.Gpu.Per == model.GpuPerNode) {
 			rs.CpusPerRank /= ranksUsed
 		}
 		if rs.CpusPerRank < 1 {
@@ -403,7 +421,17 @@ func parseSlurmResources(directives []string) (*model.ResourceSpec, []string, er
 		if err != nil {
 			return nil, directives, fmt.Errorf("invalid --mem-per-gpu value %q: %w", memPerGpuStr, err)
 		}
-		rs.MemPerNodeMB = memPerGpu * int64(rs.Gpu.Count)
+		mem, cpus := memPerGpu*int64(rs.Gpu.Count), int64(rs.CpusPerRank)
+		perNode, known := rs.GpusPerNode()
+		switch {
+		case known:
+			rs.MemPerNodeMB = memPerGpu * int64(perNode)
+		case rs.Gpu.Per == model.GpuPerJob:
+			cpus *= int64(rs.Ranks)
+			fallthrough
+		default:
+			rs.MemPerCpuMB, rs.MemPerNodeMB = (mem+cpus-1)/cpus, 0
+		}
 	}
 
 	// 6. Time (independent).

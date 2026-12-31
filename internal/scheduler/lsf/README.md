@@ -28,6 +28,11 @@
   - `-M` counts for each task, and the cgroup of a host holds the sum. `LSB_JOB_MEMLIMIT` makes it the whole job's.
   - A script's own `-M` is kept. The computed one could come from the default memory, below what the script allows itself.
 
+## GPUs
+
+- GPUs for each rank are `num=N` for each host when every host has the same ranks, and `num=N/task` otherwise.
+  - 10.1.0.15 takes `num=1/task` and refuses an unknown word there.
+
 ## Status
 
 - `bjobs` for a job LSF has no record of prints `Job <7> is not found` and exits 0, or 255 when it was asked for several. So the words are read, not the exit status.
@@ -53,5 +58,6 @@
 What the code assumes and no run has shown. Check each on the real scheduler, then move the result to its section.
 
 - GPUs: the rows of `lshosts -gpu -w` and a job with `-gpu`. Not checked on a real GPU cluster. The rows are read as in a sample IBM published.
+- The GPUs that `num=1/task` gives a job. The hosts tested have none.
 - `bjobs` and `bkill` with the server unreachable. Record the exit code and the text.
 - A site with `LSB_JOB_MEMLIMIT` or `LSB_MEMLIMIT_ENFORCE`. Only the cgroup limit of `LSB_RESOURCE_ENFORCE` was seen to end a job.

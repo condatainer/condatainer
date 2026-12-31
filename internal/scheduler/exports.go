@@ -61,7 +61,7 @@ func resourcesFromExports() *model.ResourceSpec {
 	}
 	res := &model.ResourceSpec{CpusPerRank: *cpus}
 	if mem := exportedInt64("MEM"); mem != nil {
-		res.MemPerNodeMB = *mem
+		res.MemPerRankMB = *mem
 	}
 	if k := JobKind(); k != nil {
 		if job := k.Resources(); job != nil {

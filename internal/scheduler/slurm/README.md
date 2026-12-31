@@ -6,6 +6,9 @@
   - A `--nodelist` longer than `--nodes` is one, since it raises the node count.
 - `--mem=0`, `--mem-per-cpu=0` and a time of zero or `UNLIMITED` mean all of it, which no figure can hold. They pass through, and the job then exports no `MEM`.
 - `--gpus=N` with no node count and one rank is N GPUs on one node, since one process uses the GPUs of its own node only.
+- Several ranks with no node count, or with different numbers on the nodes, keep `--gpus-per-task` or `--gpus` in the header.
+  - Slurm chooses the nodes when the job starts, and they can hold different numbers of ranks. No number of GPUs per node is right.
+  - Measured on 23.11 with four nodes: 5 ranks with one GPU each were placed as 2, 2 and 1.
 - Several GPU types in one request leave the script unparsed, since a job has one GPU type.
 
 ## Job variables

@@ -96,20 +96,24 @@ func slurmDirectives(job *model.JobSpec, _ model.Host) ([]string, error) {
 		}
 
 		if emitMem.Get() {
-			if rs.MemPerCpuMB > 0 {
-				d.Add("--mem-per-cpu=%dmb", rs.MemPerCpuMB)
-			} else if rs.MemPerNodeMB > 0 {
-				d.Add("--mem=%dmb", rs.MemPerNodeMB)
+			if mem := rs.CpuShareMB(); mem > 0 {
+				d.Add("--mem-per-cpu=%dmb", mem)
+			} else if mem := rs.GetMemPerNodeMB(); mem > 0 {
+				d.Add("--mem=%dmb", mem)
 			}
 		}
 		if rs.Time > 0 {
 			d.Add("--time=%s", formatSlurmTimeSpec(rs.Time))
 		}
 		if rs.Gpu != nil && rs.Gpu.Count > 0 {
+			flag, count := map[model.GpuShare]string{model.GpuPerRank: "--gpus-per-task", model.GpuPerJob: "--gpus"}[rs.Gpu.Per], rs.Gpu.Count
+			if n, ok := rs.GpusPerNode(); ok {
+				flag, count = "--gpus-per-node", n
+			}
 			if rs.Gpu.Type != "" && rs.Gpu.Type != "gpu" {
-				d.Add("--gpus-per-node=%s:%d", rs.Gpu.Type, rs.Gpu.Count)
+				d.Add("%s=%s:%d", flag, rs.Gpu.Type, count)
 			} else {
-				d.Add("--gpus-per-node=%d", rs.Gpu.Count)
+				d.Add("%s=%d", flag, count)
 			}
 		}
 		if rs.Exclusive {

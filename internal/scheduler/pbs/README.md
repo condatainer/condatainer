@@ -15,7 +15,7 @@
 ## Select, time and log
 
 - Ranks with no node count are one chunk per rank, with no `place`, so the site's default decides. PBS Pro's own default is `free`. The memory of each chunk is the memory of one rank.
-- Ranks that do not divide over the nodes are two chunks.
+- Ranks that do not divide over the nodes are two chunks. GPUs for each rank are counted for each chunk.
   - Full nodes take the rounded-up count and one node takes the rest, when that fills the nodes exactly.
   - Otherwise the remainder nodes take one rank more than the others, as SLURM's block layout does.
   - A node left with no rank is dropped.

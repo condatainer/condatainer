@@ -222,6 +222,7 @@ func buildResources(specs *model.ScriptSpecs) *model.ResourceSpec {
 		Nodes:        1,
 		RanksPerNode: 1,
 		CpusPerRank:  cpus,
+		MemPerRankMB: effRS.MemPerRankMB,
 		MemPerCpuMB:  effRS.MemPerCpuMB,
 		MemPerNodeMB: effRS.MemPerNodeMB,
 	}

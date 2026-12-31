@@ -120,7 +120,7 @@ func ResolveHelperSpec(h helperscript.Header) *model.ResourceSpec {
 func resolveSpec(resources jobrequest.Resources, overrides *model.ResourceSpec) *model.ResourceSpec {
 	base := model.DefaultSpec()
 	r := scheduler.PlainResources(resources)
-	base.Override(&model.ResourceSpec{CpusPerRank: r.CpusPerRank, MemPerNodeMB: r.MemPerNodeMB, Time: r.Time, Gpu: r.Gpu})
+	base.Override(&model.ResourceSpec{CpusPerRank: r.CpusPerRank, MemPerRankMB: r.MemPerRankMB, Time: r.Time, Gpu: r.Gpu})
 	base.Override(overrides)
 	return &base
 }

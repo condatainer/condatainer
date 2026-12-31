@@ -8,12 +8,22 @@ import (
 )
 
 // GpuSpec holds GPU requirements parsed from scheduler directives.
-// Count is per node (not total). Total GPUs = Count * ResourceSpec.Nodes.
 type GpuSpec struct {
-	Type  string // GPU type/model (e.g., "h100", "a100", "v100")
-	Count int    // Number of GPUs per node
-	Raw   string // Raw GPU specification string from scheduler
+	Type  string   // GPU type/model (e.g., "h100", "a100", "v100")
+	Count int      // Number of GPUs, for what Per says
+	Per   GpuShare // what Count is for
+	Raw   string   // Raw GPU specification string from scheduler
 }
+
+// GpuShare is what a number of GPUs is for.
+// GpusPerNode gives the number for each node, where there is one.
+type GpuShare int
+
+const (
+	GpuPerNode GpuShare = iota
+	GpuPerRank
+	GpuPerJob // only with several ranks
+)
 
 // ResourceSpec holds compute geometry for a job.
 // A nil pointer means resource parsing failed.
@@ -22,14 +32,34 @@ type ResourceSpec struct {
 	Ranks        int           // MPI ranks of the job (0 = not set; use Nodes*RanksPerNode)
 	RanksPerNode int           // MPI ranks per node (0 = non-uniform distribution, e.g. multi-chunk PBS)
 	CpusPerRank  int           // CPUs of one rank
+	MemPerRankMB int64         // RAM of one rank in MB (#MEM, -m)
 	MemPerCpuMB  int64         // RAM per logical CPU in MB (SLURM --mem-per-cpu, LSF rusage[mem]÷CpusPerRank)
 	MemPerNodeMB int64         // Total RAM per node in MB (SLURM --mem, PBS mem=)
-	Gpu          *GpuSpec      // GPU requirements (nil = no GPU; Count = per node)
+	Gpu          *GpuSpec      // GPU requirements (nil = no GPU)
 	Time         time.Duration // Job walltime limit
 	Exclusive    bool          // Request exclusive node access (no other jobs on the same node)
 	// SelectExtra is the PBS select resources outside the spec, as written and joined by ":",
 	// such as "gpu_id=gpu0". Every chunk of the select carries them. Only PBS writes it.
 	SelectExtra string
+}
+
+// GpusPerNode returns the GPUs of each node. ok is false when the nodes get different numbers, or are not known before the job starts.
+func (rs *ResourceSpec) GpusPerNode() (n int, ok bool) {
+	switch {
+	case rs.Gpu == nil:
+		return 0, true
+	case rs.Gpu.Per == GpuPerNode || !rs.IsMPI():
+		return rs.Gpu.Count, true
+	case rs.Nodes <= 0:
+		return 0, false
+	case rs.Gpu.Per == GpuPerJob:
+		return rs.Gpu.Count / rs.Nodes, rs.Gpu.Count%rs.Nodes == 0
+	}
+	perNode := rs.RanksPerNode
+	if perNode <= 0 {
+		perNode = (rs.GetRanks() + rs.Nodes - 1) / rs.Nodes
+	}
+	return rs.Gpu.Count * perNode, perNode*rs.Nodes == rs.GetRanks()
 }
 
 // IsMPI returns true if the job requests more than one MPI rank.
@@ -65,39 +95,41 @@ func (rs *ResourceSpec) GetRanks() int {
 	return n * t
 }
 
-// GetMemPerNodeMB returns the effective memory per node in MB.
-//   - Checks MemPerCpuMB × CpusPerRank × RanksPerNode first (requires RanksPerNode > 0), then returns MemPerNodeMB directly.
-//   - Returns 0 if neither is set or geometry is insufficient to derive a value.
+// GetMemPerNodeMB returns the memory of each node in MB, or 0 when it is not given or the ranks of a node are not known.
 func (rs *ResourceSpec) GetMemPerNodeMB() int64 {
-	if rs.MemPerCpuMB > 0 && rs.RanksPerNode > 0 {
-		cpt := rs.CpusPerRank
-		if cpt <= 0 {
-			cpt = 1
-		}
-		return rs.MemPerCpuMB * int64(cpt*rs.RanksPerNode)
+	ranks := int64(rs.RanksPerNode)
+	if !rs.IsMPI() {
+		ranks = 1
+	}
+	switch {
+	case rs.MemPerRankMB > 0:
+		return rs.MemPerRankMB * ranks
+	case rs.MemPerCpuMB > 0 && rs.RanksPerNode > 0:
+		return rs.MemPerCpuMB * int64(max(rs.CpusPerRank, 1)*rs.RanksPerNode)
 	}
 	return rs.MemPerNodeMB
 }
 
-// GetMemPerRankMB returns the effective memory per task in MB.
-//   - Checks MemPerCpuMB × CpusPerRank first, then MemPerNodeMB ÷ RanksPerNode (treats 0 as 1).
-//   - Returns 0 if no memory is specified.
+// GetMemPerRankMB returns the memory of one rank in MB, or 0 when none is given.
+//   - Memory given per node is divided over the ranks of a node, or whole when they are not known.
 func (rs *ResourceSpec) GetMemPerRankMB() int64 {
-	if rs.MemPerCpuMB > 0 {
-		cpt := rs.CpusPerRank
-		if cpt <= 0 {
-			cpt = 1
-		}
-		return rs.MemPerCpuMB * int64(cpt)
+	switch {
+	case rs.MemPerRankMB > 0:
+		return rs.MemPerRankMB
+	case rs.MemPerCpuMB > 0:
+		return rs.MemPerCpuMB * int64(max(rs.CpusPerRank, 1))
 	}
-	if rs.MemPerNodeMB > 0 {
-		tpn := int64(rs.RanksPerNode)
-		if tpn < 1 {
-			tpn = 1
-		}
-		return rs.MemPerNodeMB / tpn
+	return rs.MemPerNodeMB / int64(max(rs.RanksPerNode, 1))
+}
+
+// CpuShareMB returns the memory to ask for with each CPU, or 0 when the memory is asked for each node.
+//   - Memory per rank is asked for with each CPU when there are several ranks, so a rank has it on whichever node it runs. It rounds up.
+func (rs *ResourceSpec) CpuShareMB() int64 {
+	if rs.MemPerRankMB > 0 && rs.IsMPI() {
+		cpus := int64(max(rs.CpusPerRank, 1))
+		return (rs.MemPerRankMB + cpus - 1) / cpus
 	}
-	return 0
+	return rs.MemPerCpuMB
 }
 
 // RuntimeConfig holds job-level control settings (name, I/O paths, notifications).
@@ -196,7 +228,7 @@ func GetSpecDefaults() ResourceSpec {
 
 // Override updates rs in-place with non-zero/non-nil fields from other.
 //   - Fields in other that are zero/nil are skipped (rs retains its value).
-//   - Memory is one value, per CPU or per node. Whichever other sets replaces the one rs had.
+//   - Memory is one value, per rank, per CPU or per node. Whichever other sets replaces the one rs had.
 //   - Safe to call with a nil other.
 func (rs *ResourceSpec) Override(other *ResourceSpec) {
 	if other == nil {
@@ -214,17 +246,8 @@ func (rs *ResourceSpec) Override(other *ResourceSpec) {
 	if other.CpusPerRank > 0 {
 		rs.CpusPerRank = other.CpusPerRank
 	}
-	if other.MemPerCpuMB > 0 {
-		rs.MemPerCpuMB = other.MemPerCpuMB
-		if other.MemPerNodeMB == 0 {
-			rs.MemPerNodeMB = 0 // clear default so MemPerCpuMB takes effect
-		}
-	}
-	if other.MemPerNodeMB > 0 {
-		rs.MemPerNodeMB = other.MemPerNodeMB
-		if other.MemPerCpuMB == 0 {
-			rs.MemPerCpuMB = 0 // the per-CPU value would win over the per-node one
-		}
+	if other.MemPerRankMB > 0 || other.MemPerCpuMB > 0 || other.MemPerNodeMB > 0 {
+		rs.MemPerRankMB, rs.MemPerCpuMB, rs.MemPerNodeMB = other.MemPerRankMB, other.MemPerCpuMB, other.MemPerNodeMB
 	}
 	if other.Gpu != nil {
 		rs.Gpu = other.Gpu

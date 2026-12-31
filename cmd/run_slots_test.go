@@ -125,8 +125,8 @@ func TestSlotSubjectsFeedConditionalHeaders(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if specs.Spec.MemPerNodeMB != tc.mem || len(specs.Conditions) != 1 || specs.Conditions[0].Because != tc.why {
-			t.Errorf("%v: mem = %d, conditions = %+v, want %d and %q", tc.values, specs.Spec.MemPerNodeMB, specs.Conditions, tc.mem, tc.why)
+		if specs.Spec.MemPerRankMB != tc.mem || len(specs.Conditions) != 1 || specs.Conditions[0].Because != tc.why {
+			t.Errorf("%v: mem = %d, conditions = %+v, want %d and %q", tc.values, specs.Spec.MemPerRankMB, specs.Conditions, tc.mem, tc.why)
 		}
 	}
 }
@@ -141,7 +141,7 @@ func TestSlotSubjectsTakeTheFallbackWhenUnbound(t *testing.T) {
 		t.Fatalf("plan = %v, err = %v, want an unbound slot", plan, err)
 	}
 	specs, err := scheduler.ReadScriptSpecsFor(script, header.Job, slotSubjects(plan))
-	if err != nil || specs.Spec.MemPerNodeMB != 8<<10 {
+	if err != nil || specs.Spec.MemPerRankMB != 8<<10 {
 		t.Fatalf("specs = %+v, err = %v", specs, err)
 	}
 }

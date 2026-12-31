@@ -181,7 +181,7 @@ func TestSubmitDefaultSpecs(t *testing.T) {
 		if !model.HasSchedulerSpecs(got) || got.Spec == nil {
 			t.Fatalf("%s: %+v is not a job", name, got)
 		}
-		if got.Spec.CpusPerRank != 3 || got.Spec.MemPerNodeMB != 6144 || got.Spec.Time != 45*time.Minute || got.Spec.Nodes != 1 || got.Spec.Ranks != 1 {
+		if got.Spec.CpusPerRank != 3 || got.Spec.MemPerRankMB != 6144 || got.Spec.Time != 45*time.Minute || got.Spec.Nodes != 1 || got.Spec.Ranks != 1 {
 			t.Errorf("%s: spec = %+v, want 3 CPUs, 6144 MB, 45m on one node", name, got.Spec)
 		}
 	}
@@ -434,30 +434,6 @@ func TestParseResourceFlags(t *testing.T) {
 	}
 }
 
-// -m is memory per rank. One rank gets it as the memory of its node, exactly. More ranks get it per CPU.
-func TestResourceFlagsOverride(t *testing.T) {
-	oneRank := &model.ResourceSpec{Nodes: 1, CpusPerRank: 4}
-	fourRanks := &model.ResourceSpec{Ranks: 4, RanksPerNode: 4, CpusPerRank: 2}
-	mem := resourceFlags{memMB: 5120}
-
-	if got := mem.override(oneRank); got.MemPerNodeMB != 5120 || got.MemPerCpuMB != 0 || got.CpusPerRank != 0 {
-		t.Errorf("-m 5G, one rank: %+v, want 5120 MB for the node and the CPUs left alone", got)
-	}
-	both := resourceFlags{cpus: 6, memMB: 5120}
-	if got := both.override(oneRank); got.MemPerNodeMB != 5120 || got.MemPerCpuMB != 0 || got.CpusPerRank != 6 {
-		t.Errorf("-c 6 -m 5G, one rank: %+v, want exactly 5120 MB whatever -c is", got)
-	}
-	if got := (resourceFlags{memMB: 4096}).override(fourRanks); got.MemPerCpuMB != 2048 || got.MemPerNodeMB != 0 || got.CpusPerRank != 0 {
-		t.Errorf("-m 4G, four ranks of 2 CPUs: %+v, want 2048 MB per CPU", got)
-	}
-	if got := (resourceFlags{cpus: 8, memMB: 4096}).override(fourRanks); got.MemPerCpuMB != 512 || got.CpusPerRank != 8 {
-		t.Errorf("-c 8 -m 4G, four ranks: %+v, want 512 MB per CPU on 8 CPUs", got)
-	}
-	if got := (resourceFlags{}).override(oneRank); got.MemPerNodeMB != 0 || got.MemPerCpuMB != 0 || got.CpusPerRank != 0 || got.Time != 0 || got.Gpu != nil {
-		t.Errorf("no flags: %+v, want nothing set", got)
-	}
-}
-
 // The memory of a one-rank script is the request, whichever way the script gave its own.
 func TestMemoryFlagReplacesTheScriptsMemory(t *testing.T) {
 	for name, script := range map[string]*model.ResourceSpec{
@@ -465,7 +441,7 @@ func TestMemoryFlagReplacesTheScriptsMemory(t *testing.T) {
 		"per CPU":  {Nodes: 1, CpusPerRank: 4, MemPerCpuMB: 1024},
 	} {
 		rs := *script
-		rs.Override(resourceFlags{cpus: 6, memMB: 5120}.override(&rs))
+		rs.Override(resourceFlags{cpus: 6, memMB: 5120}.override())
 		if got := rs.GetMemPerRankMB(); got != 5120 || rs.CpusPerRank != 6 {
 			t.Errorf("%s: %d CPUs, %d MB, want 6 and 5120", name, rs.CpusPerRank, got)
 		}

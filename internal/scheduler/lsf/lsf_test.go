@@ -1680,3 +1680,16 @@ func TestLsfSplitsItsDirectives(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+// num=N/task is GPUs for each rank, and is written back as that when the hosts are not known.
+func TestGpusPerTaskAreRead(t *testing.T) {
+	for value, want := range map[string]model.GpuSpec{
+		"num=2/task": {Count: 2, Per: model.GpuPerRank},
+		"num=2/host": {Count: 2, Per: model.GpuPerNode},
+		"num=2":      {Count: 2, Per: model.GpuPerNode},
+	} {
+		if got := parseLsfGpuDirective(value); got.Count != want.Count || got.Per != want.Per {
+			t.Errorf("%s: %d GPUs for %v, want %d for %v", value, got.Count, got.Per, want.Count, want.Per)
+		}
+	}
+}

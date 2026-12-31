@@ -23,7 +23,7 @@ func TestPlainResources(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := PlainResources(h.Resources)
-	if r.CpusPerRank != 8 || r.MemPerNodeMB != 1536 || r.Time != 36*time.Hour || r.Gpu == nil || r.Gpu.Count != 2 {
+	if r.CpusPerRank != 8 || r.MemPerRankMB != 1536 || r.Time != 36*time.Hour || r.Gpu == nil || r.Gpu.Count != 2 {
 		t.Errorf("resources = %+v", r)
 	}
 }
@@ -90,7 +90,7 @@ func TestHeaderScriptSpecs(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, c := specs.Spec, specs.Control
-	if s.CpusPerRank != 4 || s.MemPerNodeMB != 8192 || s.Time != 3*time.Hour || s.Gpu == nil || s.Gpu.Count != 2 || s.Nodes != 1 {
+	if s.CpusPerRank != 4 || s.MemPerRankMB != 8192 || s.Time != 3*time.Hour || s.Gpu == nil || s.Gpu.Count != 2 || s.Nodes != 1 {
 		t.Errorf("spec = %+v", s)
 	}
 	if c.JobName != "align" || c.Stdout != "out.log" || c.Stderr != "err.log" || c.Account != "lab" {
@@ -113,7 +113,7 @@ func TestHeadersGiveResourcesBesideANonResourceDirective(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !specs.HasDirectives || specs.Spec == nil || specs.Spec.CpusPerRank != 8 || specs.Spec.MemPerNodeMB != 4096 {
+			if !specs.HasDirectives || specs.Spec == nil || specs.Spec.CpusPerRank != 8 || specs.Spec.MemPerRankMB != 4096 {
 				t.Errorf("directives=%v spec=%+v, want the headers' 8 CPUs and 4G", specs.HasDirectives, specs.Spec)
 			}
 			if !slices.Contains(specs.RemainingFlags, tc.remaining) {
@@ -223,7 +223,7 @@ func TestRunHeadersChooseByTheBoundSlots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if specs.Spec.MemPerNodeMB != 56<<10 || specs.Control.JobName != "align" {
+	if specs.Spec.MemPerRankMB != 56<<10 || specs.Control.JobName != "align" {
 		t.Errorf("spec = %+v, control = %+v", specs.Spec, specs.Control)
 	}
 	if len(specs.Conditions) != 1 || specs.Conditions[0].Line != 3 || specs.Conditions[0].Because != "genome matched grch38" {

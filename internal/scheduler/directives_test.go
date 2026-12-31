@@ -52,6 +52,15 @@ func TestDirectiveFormsReachTheJob(t *testing.T) {
 		{slurm, []string{"#SBATCH --gres=gpu:1 --mem=16G"}, []string{"--gpus-per-node=1", "--mem=16384mb"}, nil},
 		{slurm, []string{"#SBATCH --tasks-per-node=4"}, []string{"--ntasks=4"}, []string{"--ntasks=1", "--tasks-per-node"}},
 		{slurm, []string{"#SBATCH -G2"}, []string{"--gpus-per-node=2", "--ntasks=1", "--nodes=1"}, []string{"-G"}},
+		{slurm, []string{"#SBATCH -n 5 --gpus-per-task=a100:1"}, []string{"--ntasks=5", "--gpus-per-task=a100:1"}, []string{"--nodes", "--gpus-per-node", "--gpus="}},
+		{slurm, []string{"#SBATCH --ntasks-per-node=3 --gpus-per-task=1"}, []string{"--ntasks=3", "--gpus-per-task=1"}, []string{"--gpus-per-node"}},
+		{slurm, []string{"#SBATCH -n 4 --gpus=3"}, []string{"--ntasks=4", "--gpus=3"}, []string{"--nodes", "--gpus-per-node"}},
+		{slurm, []string{"#SBATCH --gpus=2 --ntasks-per-gpu=2"}, []string{"--ntasks=4", "--gpus=2"}, []string{"--nodes"}},
+		{slurm, []string{"#SBATCH --gpus=4 --gpus-per-task=2"}, []string{"--ntasks=2", "--gpus-per-task=2"}, []string{"--nodes", "--gpus="}},
+		{slurm, []string{"#SBATCH -n 12 --gres=gpu:1"}, []string{"--ntasks=12", "--gpus-per-node=1"}, []string{"--nodes"}},
+		{slurm, []string{"#SBATCH -N 2 -n 4 --gpus-per-task=1"}, []string{"--nodes=2", "--gpus-per-node=2"}, []string{"--gpus-per-task"}},
+		{slurm, []string{"#SBATCH -n 4 --gpus=4 --mem-per-gpu=1G --cpus-per-gpu=2"}, []string{"--cpus-per-task=2", "--mem-per-cpu=512mb"}, []string{"--mem="}},
+		{slurm, []string{"#SBATCH -n 4 --gpus-per-task=2 --mem-per-gpu=1G -c 4"}, []string{"--cpus-per-task=4", "--mem-per-cpu=512mb"}, []string{"--mem="}},
 		{slurm, []string{"#SBATCH --mem=0"}, []string{"--mem=0"}, []string{"--mem=2"}},
 		{slurm, []string{"#SBATCH --mem-per-cpu=0"}, []string{"--mem-per-cpu=0"}, []string{"--mem="}},
 		{slurm, []string{"#SBATCH -t 0"}, []string{"-t 0"}, []string{"--time"}},
@@ -93,7 +102,7 @@ func TestNativeResourcesOfAPartlyReadLine(t *testing.T) {
 }
 
 func TestSlurmGpuRequestsThatDoNotParse(t *testing.T) {
-	for _, line := range []string{"#SBATCH --gpus=a100:1,t4:1", "#SBATCH --gres=gpu:a100:x", "#SBATCH --gpus-per-node=a100:2K"} {
+	for _, line := range []string{"#SBATCH --gpus=a100:1,t4:1", "#SBATCH --gres=gpu:a100:x", "#SBATCH -n 4 --gpus=2 --cpus-per-gpu=1", "#SBATCH -n 4 --gres=gpu:1 --cpus-per-gpu=4", "#SBATCH --gpus-per-node=a100:2K"} {
 		if specs, _ := writtenDirectives(t, model.SchedulerSLURM, line); specs.Spec != nil {
 			t.Errorf("%q gives %+v, want no spec", line, specs.Spec.Gpu)
 		}
@@ -107,5 +116,16 @@ func TestScriptWithAVeryLongLine(t *testing.T) {
 	}
 	if len(lines) != 5 || lines[0] != "#!/bin/bash" || lines[3] != "" || lines[4] != "end" {
 		t.Errorf("%d lines, first %q, last %q", len(lines), lines[0], lines[len(lines)-1])
+	}
+}
+
+// A number of GPUs for all the ranks needs the nodes, on a scheduler that takes GPUs for each node or each rank.
+func TestGpusOfAllFreeRanksNeedANodeCountOutsideSlurm(t *testing.T) {
+	specs, _ := writtenDirectives(t, model.SchedulerSLURM, "#SBATCH -n 4 --gpus=4")
+	for _, typ := range []model.SchedulerType{model.SchedulerPBS, model.SchedulerLSF} {
+		_, err := KindOf(typ).Script.Directives(&model.JobSpec{Name: "j", Specs: specs}, model.Host{})
+		if err == nil || !strings.Contains(err.Error(), "a number") {
+			t.Errorf("%s: error = %v, want it to ask for GPUs of each rank", typ, err)
+		}
 	}
 }

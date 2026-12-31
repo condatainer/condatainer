@@ -58,6 +58,10 @@ func pbsDirectives(job *model.JobSpec, _ model.Host) ([]string, error) {
 	// Write ResourceSpec directives (only when the resources parsed)
 	if specs.Spec != nil {
 		rs := specs.Spec
+		gpusPerRank := 0
+		if rs.Gpu != nil && rs.Gpu.Per == model.GpuPerRank {
+			gpusPerRank = rs.Gpu.Count
+		}
 
 		// Generate select= directive when node count or the ranks per node is specified.
 		if rs.RanksPerNode > 0 || rs.Nodes > 0 {
@@ -84,8 +88,8 @@ func pbsDirectives(job *model.JobSpec, _ model.Host) ([]string, error) {
 			//   - Full nodes with ceil(Ranks/Nodes) ranks, then one node with the rest, when they fill the nodes exactly.
 			//   - Otherwise the remainder nodes have one rank more than the others, and a node with no rank is left out.
 			if rs.Ranks > 0 && nodes > 0 && rs.Ranks%nodes != 0 {
-				if rs.Gpu != nil && rs.Gpu.Count > 0 {
-					return nil, fmt.Errorf("PBS GPU jobs need the same ranks on every node (%d ranks over %d nodes)", rs.Ranks, nodes)
+				if gpusPerRank == 0 && rs.Gpu != nil && rs.Gpu.Count > 0 {
+					return nil, fmt.Errorf("PBS GPU jobs need the same ranks on every node, or a number of GPUs for each rank (%d ranks over %d nodes)", rs.Ranks, nodes)
 				}
 				bigTasks := (rs.Ranks + nodes - 1) / nodes
 				bigNodes := rs.Ranks / bigTasks
@@ -97,15 +101,15 @@ func pbsDirectives(job *model.JobSpec, _ model.Host) ([]string, error) {
 					bigNodes = rs.Ranks % nodes
 					smallNodes = nodes - bigNodes
 				}
-				memFor := func(tasks int) int64 {
-					if rs.MemPerCpuMB > 0 {
-						return rs.MemPerCpuMB * int64(cpusPerRank*tasks)
+				memFor := func(ranks int) int64 {
+					if rs.MemPerRankMB > 0 || rs.MemPerCpuMB > 0 {
+						return rs.GetMemPerRankMB() * int64(ranks)
 					}
 					return rs.MemPerNodeMB
 				}
-				chunks := pbsSelectChunkBody(bigNodes, cpusPerRank*bigTasks, bigTasks, memFor(bigTasks), rs.SelectExtra)
+				chunks := pbsSelectChunkBody(bigNodes, cpusPerRank*bigTasks, bigTasks, memFor(bigTasks), gpusPerRank*bigTasks, rs.SelectExtra)
 				if smallTasks > 0 {
-					chunks += "+" + pbsSelectChunkBody(smallNodes, cpusPerRank*smallTasks, smallTasks, memFor(smallTasks), rs.SelectExtra)
+					chunks += "+" + pbsSelectChunkBody(smallNodes, cpusPerRank*smallTasks, smallTasks, memFor(smallTasks), gpusPerRank*smallTasks, rs.SelectExtra)
 				}
 				d.Add("-l select=%s", chunks)
 			} else {
@@ -114,11 +118,9 @@ func pbsDirectives(job *model.JobSpec, _ model.Host) ([]string, error) {
 					ranksPerNode = 1
 				}
 				// Compute mem per node using local ranksPerNode (may be inferred above).
-				var memMB int64
-				if rs.MemPerCpuMB > 0 {
-					memMB = rs.MemPerCpuMB * int64(cpusPerRank*ranksPerNode)
-				} else if rs.MemPerNodeMB > 0 {
-					memMB = rs.MemPerNodeMB
+				memMB := rs.MemPerNodeMB
+				if rs.MemPerRankMB > 0 || rs.MemPerCpuMB > 0 {
+					memMB = rs.GetMemPerRankMB() * int64(ranksPerNode)
 				}
 				// Generate resource specification: select=N:ncpus=M[:mpiprocs=P:ompthreads=C][:mem=Xmb][:ngpus=G][:extra]
 				selectParts := []string{fmt.Sprintf("select=%d", nodes)}
@@ -131,8 +133,12 @@ func pbsDirectives(job *model.JobSpec, _ model.Host) ([]string, error) {
 				if memMB > 0 {
 					selectParts = append(selectParts, fmt.Sprintf("mem=%dmb", memMB))
 				}
-				if rs.Gpu != nil && rs.Gpu.Count > 0 {
-					selectParts = append(selectParts, fmt.Sprintf("ngpus=%d", rs.Gpu.Count))
+				gpus, ok := rs.GpusPerNode()
+				if !ok {
+					return nil, fmt.Errorf("PBS GPU jobs need the same GPUs on every node (%d GPUs over %d nodes)", rs.Gpu.Count, nodes)
+				}
+				if gpus > 0 {
+					selectParts = append(selectParts, fmt.Sprintf("ngpus=%d", gpus))
 				}
 				if rs.SelectExtra != "" {
 					selectParts = append(selectParts, rs.SelectExtra)
@@ -154,23 +160,18 @@ func pbsDirectives(job *model.JobSpec, _ model.Host) ([]string, error) {
 			if !isMultiChunk {
 				// Ranks with no node count: one chunk per rank, placed as the site's default place says.
 				if ranks := rs.GetRanks(); ranks > 1 {
-					if rs.Gpu != nil && rs.Gpu.Count > 0 {
-						return nil, fmt.Errorf("PBS GPU jobs need a node count (%d ranks, no nodes)", ranks)
+					if gpusPerRank == 0 && rs.Gpu != nil && rs.Gpu.Count > 0 {
+						return nil, fmt.Errorf("PBS GPU jobs need a node count, or a number of GPUs for each rank (%d ranks, no nodes)", ranks)
 					}
 					cpusPerRank := max(rs.CpusPerRank, 1)
-					d.Add("-l select=%s", pbsSelectChunkBody(ranks, cpusPerRank, 1, rs.GetMemPerRankMB(), rs.SelectExtra))
+					d.Add("-l select=%s", pbsSelectChunkBody(ranks, cpusPerRank, 1, rs.GetMemPerRankMB(), gpusPerRank, rs.SelectExtra))
 				} else {
 					// One rank (Ranks=0 or 1): default to select=1.
 					cpusPerRank := rs.CpusPerRank
 					if cpusPerRank < 1 {
 						cpusPerRank = 1
 					}
-					var memMB int64
-					if rs.MemPerCpuMB > 0 {
-						memMB = rs.MemPerCpuMB * int64(cpusPerRank)
-					} else if rs.MemPerNodeMB > 0 {
-						memMB = rs.MemPerNodeMB
-					}
+					memMB := rs.GetMemPerRankMB()
 					selectParts := []string{"select=1"}
 					if cpusPerRank > 1 {
 						selectParts = append(selectParts, fmt.Sprintf("ncpus=%d", cpusPerRank))
@@ -228,7 +229,7 @@ func pbsDirectives(job *model.JobSpec, _ model.Host) ([]string, error) {
 
 // pbsSelectChunkBody builds the body of a single PBS select chunk (without the "select=" prefix).
 // Format: N[:ncpus=M][:mpiprocs=P:ompthreads=M/P][:mem=Xmb][:extra]
-func pbsSelectChunkBody(count, ncpus, mpiprocs int, memMB int64, extra string) string {
+func pbsSelectChunkBody(count, ncpus, mpiprocs int, memMB int64, ngpus int, extra string) string {
 	parts := []string{strconv.Itoa(count)}
 	if ncpus > 0 {
 		parts = append(parts, fmt.Sprintf("ncpus=%d", ncpus))
@@ -238,6 +239,9 @@ func pbsSelectChunkBody(count, ncpus, mpiprocs int, memMB int64, extra string) s
 	}
 	if memMB > 0 {
 		parts = append(parts, fmt.Sprintf("mem=%dmb", memMB))
+	}
+	if ngpus > 0 {
+		parts = append(parts, fmt.Sprintf("ngpus=%d", ngpus))
 	}
 	if extra != "" {
 		parts = append(parts, extra)

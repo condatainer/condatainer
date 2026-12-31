@@ -100,13 +100,15 @@ func lsfDirectives(job *model.JobSpec, h model.Host) ([]string, error) {
 		// Per-slot memory (MB) = MemPerCpuMB × affinity_cores.
 		// Hybrid uses affinity[core(CpusPerRank)]; all other cases affinity_cores = 1.
 		var memPerSlotMB int64
-		if rs.MemPerCpuMB > 0 {
+		if isMPI && rs.MemPerRankMB > 0 {
+			memPerSlotMB = rs.MemPerRankMB
+		} else if rs.MemPerCpuMB > 0 {
 			cpuPerSlot := 1
 			if isMPI && rs.CpusPerRank > 1 {
 				cpuPerSlot = rs.CpusPerRank
 			}
 			memPerSlotMB = rs.MemPerCpuMB * int64(cpuPerSlot)
-		} else if rs.MemPerNodeMB > 0 {
+		} else if perNode := rs.GetMemPerNodeMB(); perNode > 0 {
 			// Per-node → per-slot: divide by slotsPerNode.
 			// Use calculated ranksPerNode if available; otherwise fall back to slotsPerNode=1.
 			slotsPerNode := 1
@@ -119,7 +121,7 @@ func lsfDirectives(job *model.JobSpec, h model.Host) ([]string, error) {
 					slotsPerNode = rs.CpusPerRank
 				}
 			}
-			memPerSlotMB = (rs.MemPerNodeMB + int64(slotsPerNode) - 1) / int64(slotsPerNode)
+			memPerSlotMB = (perNode + int64(slotsPerNode) - 1) / int64(slotsPerNode)
 		}
 		memStr := ""
 		if memPerSlotMB > 0 {
@@ -156,10 +158,19 @@ func lsfDirectives(job *model.JobSpec, h model.Host) ([]string, error) {
 			}
 		}
 		if rs.Gpu != nil && rs.Gpu.Count > 0 {
+			n, ok := rs.GpusPerNode()
+			num := strconv.Itoa(n)
+			switch {
+			case ok:
+			case rs.Gpu.Per == model.GpuPerRank:
+				num = strconv.Itoa(rs.Gpu.Count) + "/task"
+			default:
+				return nil, fmt.Errorf("LSF GPU jobs need the same GPUs on every node, or a number for each rank (%d GPUs, %d ranks)", rs.Gpu.Count, rs.GetRanks())
+			}
 			if rs.Gpu.Type != "" && rs.Gpu.Type != "gpu" {
-				d.Add("-gpu \"num=%d:gmodel=%s%s\"", rs.Gpu.Count, rs.Gpu.Type, lsfGpuOptions(rs.Gpu))
+				d.Add("-gpu \"num=%s:gmodel=%s%s\"", num, rs.Gpu.Type, lsfGpuOptions(rs.Gpu))
 			} else {
-				d.Add("-gpu \"num=%d%s\"", rs.Gpu.Count, lsfGpuOptions(rs.Gpu))
+				d.Add("-gpu \"num=%s%s\"", num, lsfGpuOptions(rs.Gpu))
 			}
 		}
 		if rs.Time > 0 {
@@ -208,8 +219,8 @@ func lsfMemoryRequest(rs *model.ResourceSpec, isMPI bool, ranksPerNode int, perS
 	switch {
 	case lsfReservesPerTask(h):
 		return fmt.Sprintf("%dMB", perSlotMB)
-	case rs.MemPerCpuMB == 0:
-		return fmt.Sprintf("%dMB", rs.MemPerNodeMB)
+	case rs.CpuShareMB() == 0:
+		return fmt.Sprintf("%dMB", rs.GetMemPerNodeMB())
 	case isMPI && ranksPerNode == 0:
 		return fmt.Sprintf("%dMB/task", perSlotMB)
 	}

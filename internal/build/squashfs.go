@@ -74,13 +74,13 @@ const (
 //   - mksquashfs sizes its cache from the host's RAM, not the job's limit, so an uncapped run can outgrow the job.
 //   - 0 means the memory is unknown and mksquashfs keeps its own default.
 func (b *BuildObject) packMemoryMB() int {
-	return packCacheMB(EffectiveResourceSpec(b.scriptSpecs).MemPerNodeMB)
+	return packCacheMB(EffectiveResourceSpec(b.scriptSpecs).GetMemPerNodeMB())
 }
 
 // PackLimits are the CPUs and the mksquashfs cache size, in MB, of a pack that is not a build: those of the job, else the build settings.
 func PackLimits() (cpus, memMB int) {
 	rs := EffectiveResourceSpec(nil)
-	return rs.CpusPerRank * max(rs.RanksPerNode, 1), packCacheMB(rs.MemPerNodeMB)
+	return rs.CpusPerRank * max(rs.RanksPerNode, 1), packCacheMB(rs.GetMemPerNodeMB())
 }
 
 func packCacheMB(jobMB int64) int {

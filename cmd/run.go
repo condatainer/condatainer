@@ -220,7 +220,7 @@ func init() {
 	runCmd.Flags().IntVarP(&runCPU, "cpu", "c", 0, "Override CPUs (per rank in an MPI job)")
 	runCmd.Flags().StringVarP(&runMem, "mem", "m", "", "Override memory (per rank in an MPI job); a bare number is GiB")
 	runCmd.Flags().StringVarP(&runTime, "time", "t", "", "Override walltime; a bare number is hours")
-	runCmd.Flags().StringVarP(&runGPU, "gpu", "g", "", "Override GPUs per node (e.g. 1, a100:2, a100)")
+	runCmd.Flags().StringVarP(&runGPU, "gpu", "g", "", "Override GPUs (per rank in an MPI job), e.g. 1, a100:2, a100")
 	runCmd.Flags().StringVarP(&runAccount, "account", "A", "", "Override billing/allocation account")
 	runCmd.Flags().StringVarP(&runPartition, "partition", "p", "", "Override partition/queue")
 	runCmd.Flags().StringSliceVar(&runExcludeNodes, "exclude-nodes", nil, "Override the excluded nodes (comma-separated; empty for none)")
@@ -380,7 +380,7 @@ func runScript(cmd *cobra.Command, args []string) error {
 
 	// CLI -c/-m/-t/-g resource overrides (highest priority, only when spec is parsed)
 	if scriptSpecs != nil && scriptSpecs.Spec != nil && !jobKeepsResources() {
-		scriptSpecs.Spec.Override(resFlags.override(scriptSpecs.Spec))
+		scriptSpecs.Spec.Override(resFlags.override())
 	}
 
 	// Conflict: --array flag + native scheduler array directive in the script
@@ -629,7 +629,7 @@ func submitDefaultSpecs(specs *model.ScriptSpecs) *model.ScriptSpecs {
 		specs = &model.ScriptSpecs{}
 	}
 	rs := model.GetSpecDefaults()
-	rs.Nodes = 1
+	rs.Nodes, rs.MemPerRankMB, rs.MemPerNodeMB = 1, rs.MemPerNodeMB, 0
 	specs.Spec = &rs
 	specs.HasDirectives = true
 	return specs
@@ -707,42 +707,21 @@ func parseResourceFlags(fs *pflag.FlagSet) (resourceFlags, error) {
 		if err != nil {
 			return f, fmt.Errorf("--gpu %q: %v", runGPU, err)
 		}
+		gpu.Per = model.GpuPerRank
 		f.gpu = gpu
 	}
 	return f, nil
 }
 
-// override is the flags as a resource spec to lay over script.
-//   - -m is memory per rank. With one rank that is the memory of the node, which is set as it is.
-//   - With more ranks it is per CPU, over the CPUs that -c gives, else the script's, else 1. That rounds up.
-func (f resourceFlags) override(script *model.ResourceSpec) *model.ResourceSpec {
-	rs := &model.ResourceSpec{CpusPerRank: f.cpus, Time: f.time, Gpu: f.gpu}
-	switch {
-	case f.memMB == 0:
-	case script.GetRanks() == 1:
-		rs.MemPerNodeMB = f.memMB
-	default:
-		cpus := int64(overrideCPUs(f.cpus, script.CpusPerRank))
-		rs.MemPerCpuMB = (f.memMB + cpus - 1) / cpus
-	}
-	return rs
+// override is -c, -m, -t and -g as a resource spec to lay over the script's. The CPUs, the memory and the GPUs are for one rank.
+func (f resourceFlags) override() *model.ResourceSpec {
+	return &model.ResourceSpec{CpusPerRank: f.cpus, MemPerRankMB: f.memMB, Time: f.time, Gpu: f.gpu}
 }
 
 // jobKeepsResources reports whether this run is in a job, which keeps the resources it was given.
 //   - -c, -m, -t and -g have no effect there. --submit starts a new job, which they apply to.
 func jobKeepsResources() bool {
 	return jobenv.IsInsideJob() && !runSubmit
-}
-
-// overrideCPUs is the CPU count that -m is divided over: -c, else the script's #NCPU, else 1.
-func overrideCPUs(flag, script int) int {
-	switch {
-	case flag > 0:
-		return flag
-	case script > 0:
-		return script
-	}
-	return 1
 }
 
 // useSubmitDir makes a job run where it was submitted from, and refuses a script that names another directory.
@@ -1151,7 +1130,7 @@ func memoryGuessWarning(specs *model.ScriptSpecs) string {
 	if specs == nil || specs.Spec == nil || !jobenv.IsInsideJob() || !runsInPlace() || scheduler.InMultiRankJob() {
 		return ""
 	}
-	if job := scheduler.CurrentJobResources(); job != nil && (job.MemPerNodeMB > 0 || job.MemPerCpuMB > 0) {
+	if job := scheduler.CurrentJobResources(); job != nil && job.GetMemPerRankMB() > 0 {
 		return ""
 	}
 	return "Job memory is unknown. MEM is set from the script and config."
@@ -1176,7 +1155,7 @@ func resourceEnvSettings(specs *model.ScriptSpecs) []string {
 // Returns nil when not in a job or when the scheduler gives no resource value.
 func liveJobResourceEnvSettings() []string {
 	jobRes := scheduler.CurrentJobResources()
-	if jobRes == nil || (jobRes.CpusPerRank == 0 && jobRes.MemPerNodeMB == 0 && jobRes.MemPerCpuMB == 0) {
+	if jobRes == nil || (jobRes.CpusPerRank == 0 && jobRes.GetMemPerRankMB() == 0) {
 		return nil
 	}
 	return scheduler.RunEnvVars(jobRes, false)
@@ -1424,10 +1403,14 @@ func printDryRunSummary(ctx context.Context, header runscript.Header, contentScr
 			fmt.Printf("  Time:       %s\n", units.FormatTimeDetail(rs.Time))
 		}
 		if rs.Gpu != nil {
+			share := ""
+			if isMPI {
+				share = map[model.GpuShare]string{model.GpuPerNode: " per node", model.GpuPerRank: " per rank", model.GpuPerJob: " in all"}[rs.Gpu.Per]
+			}
 			if rs.Gpu.Type != "" {
-				fmt.Printf("  GPU:        %s x%d\n", rs.Gpu.Type, rs.Gpu.Count)
+				fmt.Printf("  GPU:        %s x%d%s\n", rs.Gpu.Type, rs.Gpu.Count, share)
 			} else {
-				fmt.Printf("  GPU:        %d\n", rs.Gpu.Count)
+				fmt.Printf("  GPU:        %d%s\n", rs.Gpu.Count, share)
 			}
 		}
 		if rs.Exclusive {

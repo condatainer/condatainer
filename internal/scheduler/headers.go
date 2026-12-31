@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -17,16 +18,16 @@ import (
 // ResourceHeaders is what a script's resource headers ask for, from the lines chosen. A field a script does not set is zero or nil.
 type ResourceHeaders struct {
 	CpusPerRank  int
-	MemPerNodeMB int64
+	MemPerRankMB int64
 	Time         time.Duration
 	Gpu          *model.GpuSpec
 }
 
 // resourcesOf converts the values a script's resource headers chose.
 func resourcesOf(c jobrequest.Chosen) ResourceHeaders {
-	r := ResourceHeaders{CpusPerRank: c.Ncpu, MemPerNodeMB: int64(c.Mem), Time: time.Duration(c.Time)}
+	r := ResourceHeaders{CpusPerRank: c.Ncpu, MemPerRankMB: int64(c.Mem), Time: time.Duration(c.Time)}
 	if c.Gpu != nil {
-		r.Gpu = &model.GpuSpec{Type: c.Gpu.Type, Count: c.Gpu.Count}
+		r.Gpu = &model.GpuSpec{Type: c.Gpu.Type, Count: c.Gpu.Count, Per: model.GpuPerRank}
 	}
 	return r
 }
@@ -79,10 +80,11 @@ func parseHeaderScript(path string, lines []string, host model.SchedulerType, h 
 }
 
 // headerSpec is the resource spec a script's resource headers ask for, on the defaults.
+//   - The CPUs, the memory and the GPUs are for one rank, the default memory too.
 func headerSpec(h ResourceHeaders) model.ResourceSpec {
 	spec := model.GetSpecDefaults()
 	spec.Nodes, spec.RanksPerNode = 1, 1
-	spec.Override(&model.ResourceSpec{CpusPerRank: h.CpusPerRank, MemPerNodeMB: h.MemPerNodeMB, Time: h.Time, Gpu: h.Gpu})
+	spec.Override(&model.ResourceSpec{CpusPerRank: h.CpusPerRank, MemPerRankMB: cmp.Or(h.MemPerRankMB, spec.MemPerNodeMB), Time: h.Time, Gpu: h.Gpu})
 	return spec
 }
 

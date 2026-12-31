@@ -407,8 +407,12 @@ func parseLsfGpuDirective(gpuStr string) *model.GpuSpec {
 
 		switch key {
 		case "num":
-			if count, err := strconv.Atoi(value); err == nil {
+			number, per, _ := strings.Cut(value, "/")
+			if count, err := strconv.Atoi(strings.TrimSpace(number)); err == nil {
 				spec.Count = count
+			}
+			if strings.TrimSpace(per) == "task" {
+				spec.Per = model.GpuPerRank
 			}
 		case "type", "gmodel":
 			spec.Type = value

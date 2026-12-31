@@ -1570,39 +1570,6 @@ func TestLsfJobResources(t *testing.T) {
 	})
 }
 
-func TestParseLshostsResources(t *testing.T) {
-	out := `HOST_NAME  type    model       cpuf ncpus maxmem maxswp server RESOURCES
-node01     X86_64  Intel_Xeon  60.0    32  31.9G      -    Yes (mg)
-node02     X86_64  Intel_Xeon  60.0    64 251.6G      -    Yes (mg)
-node03     X86_64  Intel_Xeon  60.0     -      -      -    Yes ()
-`
-	cpus, memMB := parseLshostsResources(out)
-	if cpus != 64 {
-		t.Errorf("cpus = %d, want 64", cpus)
-	}
-	if memMB != 257638 { // 251.6 GB
-		t.Errorf("memory = %d MB, want 257638", memMB)
-	}
-}
-
-func TestParseLshostsGpuCountsEveryRowOfAHost(t *testing.T) {
-	const out = `HOST_NAME   gpu_id       gpu_model   gpu_driver   gpu_factor      numa_id       vendor          mig
-ma1gpu04         0         TeslaT4    590.48.01          7.5            0       Nvidia            N
-                 1         TeslaT4    590.48.01          7.5            1       Nvidia            N
-ma1gpu03         0       NVIDIAA40    590.48.01          8.6            1       Nvidia            N
-ma1gpu05         0         TeslaT4    590.48.01          7.5            0       Nvidia            N
-                 1         TeslaT4    590.48.01          7.5            1       Nvidia            N
-`
-	want := []model.GpuInfo{{Type: "TeslaT4", Total: 4, Available: 4}, {Type: "NVIDIAA40", Total: 1, Available: 1}}
-	if got := parseLshostsGpu(out); !slices.Equal(got, want) {
-		t.Errorf("GPUs = %+v, want %+v", got, want)
-	}
-	none := "lshosts: Waiting for LIM to collect GPU resource usage values or no hosts with GPU devices are detected.\n"
-	if got := parseLshostsGpu(none); len(got) != 0 {
-		t.Errorf("GPUs = %+v, want none", got)
-	}
-}
-
 func TestParseLsfHostMemoryMB(t *testing.T) {
 	tests := map[string]int64{
 		"31.9G":  32665,

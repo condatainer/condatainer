@@ -50,7 +50,18 @@
 
 ## Cluster limits
 
-- Hosts and GPUs come from `lshosts`, not `bhosts`.
+- One listing is five short commands at the same time: `lshosts -w`, `lshosts -gpu -w`, `bhosts -w`, `bqueues -l` and `bparams`. None is repeated for a queue, so 200 queues took 29 ms and 8 took 23 ms. Measured on 10.1.0.15.
+  - `lshosts` has the size of a host and its GPUs, and `bhosts` its state and its used slots.
+- A queue has the hosts of its `HOSTS` line, and one host can be in many queues. Measured on 10.1.0.15:
+  - The words are `all`, `others`, a name, and a name with a preference such as `head+2` or `head!`.
+  - A host group ends in `/`, such as `ga/` and `ga/+3`. LSF has already taken out what `~` excludes.
+  - A line is never wrapped.
+- `bmgroup` runs only when a queue names a group. It runs without `-r`, which took 4 seconds when a host name did not resolve. A group in a group is opened here.
+- A queue whose hosts are not known shows no figures. Those of the whole cluster would promise nodes that it does not have.
+- A queue is up when it is `Open:Active`. A `Closed` one refuses jobs, and an `Inact` one takes them and does not start them.
+- A job goes to the first of the site's default queues that it fits, by the documentation, so the first is marked as the default.
+- A host that is `closed_Full` works and has no room. `closed_Adm` and `unavail` count as not working.
+- A host that is down reports no CPUs. The one slot that `bhosts` gives it is not its size.
 - The maximum time is the `RUNLIMIT` under a queue's maximum limits. Its default limits bind only a job that asks for no time.
 - `MEMLIMIT` is for a task and `TASKLIMIT` for a job, so neither is a queue's CPUs or memory per node.
 
@@ -68,7 +79,11 @@
 What the code assumes and no run has shown. Check each on the real scheduler, then move the result to its section.
 
 - GPUs: the rows of `lshosts -gpu -w` and a job with `-gpu`. Not checked on a real GPU cluster. The rows are read as in a sample IBM published.
+  - Idle GPUs are not shown. `bhosts -gpu` may give them.
 - The GPUs that `num=1/task` gives a job. The hosts tested have none.
+- The host states `closed_Excl`, `closed_cu_Excl` and `closed_Busy` read as working. Any other `closed_` state reads as not working.
+- A site with more slots than CPUs on a host. The idle CPUs are at most the CPUs.
+- Queues of another cluster, such as `all@cluster2`. They show no figures.
 - `ZOMBI` reads as running.
 - Any other reason that starts with `TERM_REQUEUE_` reads as pending, such as that of an exit code the queue requeues.
 - `SSUSP`, a job LSF itself suspended, reads as suspended.

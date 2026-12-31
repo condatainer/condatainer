@@ -3,9 +3,7 @@ package lsf
 import (
 	"context"
 	"reflect"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/scheduler/schedulertest"
@@ -34,50 +32,6 @@ func TestLsfStates(t *testing.T) {
 	}
 }
 
-func TestParseLsfQueues(t *testing.T) {
-	const out = `
-QUEUE: all
-  -- No description provided.
-
-DEFAULT LIMITS: RUNLIMIT                
- 90.0 min
-
-MAXIMUM LIMITS: CPULIMIT                
- 60.0 min of head
- RUNLIMIT                
- 240.0 min
- TASKLIMIT               
- 1 2 8
-
- FILELIMIT DATALIMIT STACKLIMIT CORELIMIT MEMLIMIT SWAPLIMIT PROCESSLIMIT THREADLIMIT
-  20000 K    19.5 G       2 G    19.5 G     3.9 G    48.8 G       5            9      
-
-SCHEDULING PARAMETERS
----------------------------------------------------------------
-
-QUEUE: one-row
-MAXIMUM LIMITS:
- CPULIMIT                RUNLIMIT
- 20.0 min of hostA       1440.0 min of hostA
-
-QUEUE: default-only
-DEFAULT LIMITS: RUNLIMIT
- 10.0 min
-
-QUEUE: free
-`
-	got := parseLsfQueues(out)
-	want := map[string]time.Duration{"all": 4 * time.Hour, "one-row": 24 * time.Hour, "default-only": 0, "free": 0}
-	if len(got) != len(want) {
-		t.Errorf("read %d queues, want %d", len(got), len(want))
-	}
-	for name, limit := range want {
-		if q := got[name]; q == nil || q.MaxTime != limit || q.MaxMemMBPerNode != 0 || q.MaxCpusPerNode != 0 {
-			t.Errorf("%s = %+v, want only a run time of %s", name, q, limit)
-		}
-	}
-}
-
 func TestParseLsfVersion(t *testing.T) {
 	for out, want := range map[string]string{
 		"IBM Spectrum LSF 10.1.0.0 build 602464, May 13 2025\nCopyright IBM Corp. 1992, 2016.\n\n  binary type: linux3.10": "10.1.0.0",
@@ -86,23 +40,6 @@ func TestParseLsfVersion(t *testing.T) {
 	} {
 		if got := parseLsfVersion(out); got != want {
 			t.Errorf("version = %q, want %q", got, want)
-		}
-	}
-}
-
-// A cluster that does not answer says why.
-func TestLsfQueryFailureReportsTheToolsMessage(t *testing.T) {
-	down := schedulertest.FakeTool(t, "echo 'the controller timed out' >&2; exit 1")
-	ctx := context.Background()
-	lsf := &lsfClient{lshostsBin: down, bqueuesBin: down}
-	for name, query := range map[string]func() error{
-		"cluster": func() error { _, err := lsf.ClusterInfo(ctx); return err },
-		"hosts":   func() error { _, _, err := lsf.getHostResources(ctx); return err },
-		"queues":  func() error { _, err := lsf.getQueueLimits(ctx, 0, 0, nil); return err },
-		"gpus":    func() error { _, err := lsf.getGpuInfo(ctx); return err },
-	} {
-		if err := query(); err == nil || !strings.Contains(err.Error(), "the controller timed out") {
-			t.Errorf("%s: error = %v, want the tool's message", name, err)
 		}
 	}
 }

@@ -5,11 +5,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
-	"slices"
-	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/condatainer/condatainer/internal/scheduler/command"
 	"github.com/condatainer/condatainer/internal/scheduler/model"
@@ -22,7 +19,10 @@ type lsfClient struct {
 	bsubBin           string
 	bjobsBin          string
 	lshostsBin        string
+	bhostsBin         string
+	bmgroupBin        string
 	bqueuesBin        string
+	bparamsBin        string
 	jobIDRe           *regexp.Regexp
 	cachedClusterInfo *model.ClusterInfo
 }
@@ -30,14 +30,15 @@ type lsfClient struct {
 // newLsfClient runs LSF through its commands, from the absolute path of bsub.
 func newLsfClient(binPath string) *lsfClient {
 	bjobsCmd := command.Sibling(binPath, "bjobs")
-	lshostsCmd := command.Sibling(binPath, "lshosts")
-	bqueuesCmd := command.Sibling(binPath, "bqueues")
 
 	return &lsfClient{
 		bsubBin:    binPath,
 		bjobsBin:   bjobsCmd,
-		lshostsBin: lshostsCmd,
-		bqueuesBin: bqueuesCmd,
+		lshostsBin: command.Sibling(binPath, "lshosts"),
+		bhostsBin:  command.Sibling(binPath, "bhosts"),
+		bmgroupBin: command.Sibling(binPath, "bmgroup"),
+		bqueuesBin: command.Sibling(binPath, "bqueues"),
+		bparamsBin: command.Sibling(binPath, "bparams"),
 		jobIDRe:    regexp.MustCompile(`Job <(\d+)> is submitted`),
 	}
 }
@@ -140,217 +141,6 @@ func (l *lsfClient) Submit(ctx context.Context, scriptPath string, deps []model.
 	}
 
 	return model.JobID{Job: matches[1]}, nil
-}
-
-// ClusterInfo retrieves cluster configuration (GPUs, limits)
-func (l *lsfClient) ClusterInfo(ctx context.Context) (*model.ClusterInfo, error) {
-	if l.cachedClusterInfo != nil {
-		return l.cachedClusterInfo, nil
-	}
-
-	info := &model.ClusterInfo{
-		AvailableGpus: make([]model.GpuInfo, 0),
-		Limits:        make([]model.ResourceLimits, 0),
-	}
-
-	var failed []error
-	// Two lshosts calls: CPUs and memory per host, then one row per GPU.
-	if l.lshostsBin != "" {
-		var err error
-		if info.MaxCpusPerNode, info.MaxMemMBPerNode, err = l.getHostResources(ctx); err != nil {
-			failed = append(failed, err)
-		}
-		if info.AvailableGpus, err = l.getGpuInfo(ctx); err != nil {
-			failed = append(failed, err)
-		}
-	}
-	// Get queue limits; pass already-computed host maxima to avoid re-querying.
-	if l.bqueuesBin != "" {
-		var err error
-		if info.Limits, err = l.getQueueLimits(ctx, info.MaxCpusPerNode, info.MaxMemMBPerNode, info.AvailableGpus); err != nil {
-			failed = append(failed, err)
-		}
-	}
-
-	if err := info.Check(failed); err != nil {
-		return nil, err
-	}
-	if len(failed) == 0 {
-		l.cachedClusterInfo = info
-	}
-	return info, nil
-}
-
-// getHostResources queries LSF for the largest host CPU count and memory using lshosts -w.
-func (l *lsfClient) getHostResources(ctx context.Context) (int, int64, error) {
-	output, err := command.Run(ctx, "LSF", "query-hosts", l.lshostsBin, "-w")
-	if err != nil {
-		return 0, 0, model.NewClusterError("LSF", "query hosts", command.WithOutput(err, output))
-	}
-	maxCpus, maxMemMB := parseLshostsResources(string(output))
-	return maxCpus, maxMemMB, nil
-}
-
-// parseLshostsResources reads lshosts -w rows of
-// "HOST_NAME type model cpuf ncpus maxmem maxswp server RESOURCES" and returns the largest
-// ncpus and maxmem. A host with "-" for a figure does not count for it.
-// https://www.ibm.com/docs/en/SSWRJV_10.1.0/lsf_command_ref/lshosts.1.html
-func parseLshostsResources(output string) (int, int64) {
-	var maxCpus int
-	var maxMemMB int64
-	for _, line := range strings.Split(output, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 6 || fields[0] == "HOST_NAME" {
-			continue
-		}
-		if cpus, err := strconv.Atoi(fields[4]); err == nil && cpus > maxCpus {
-			maxCpus = cpus
-		}
-		if memMB, err := parseLsfHostMemoryMB(fields[5]); err == nil && memMB > maxMemMB {
-			maxMemMB = memMB
-		}
-	}
-	return maxCpus, maxMemMB
-}
-
-// lsfLimitRe is one value of a bqueues -l limit row: a number, its unit, and the host a time is measured on.
-var lsfLimitRe = regexp.MustCompile(`([\d.]+)(?:\s+(min|[KMGTPE]))?(?:\s+of\s+\S+)?`)
-
-// parseLsfQueues reads the queues of bqueues -l and the longest run time of each.
-//   - A row of names, such as "CPULIMIT RUNLIMIT", is followed by a row with a value for each.
-//   - What follows "DEFAULT LIMITS:" is what a job gets when it asks for nothing, so it is not a limit.
-//   - MEMLIMIT and TASKLIMIT are for a task and for a job, so they say nothing about a node and are not read.
-func parseLsfQueues(output string) map[string]*model.ResourceLimits {
-	queues := make(map[string]*model.ResourceLimits)
-	var queue *model.ResourceLimits
-	var names []string
-	defaults := false
-	for _, line := range strings.Split(output, "\n") {
-		line = strings.TrimSpace(line)
-		if name, ok := strings.CutPrefix(line, "QUEUE:"); ok {
-			queue = &model.ResourceLimits{Partition: strings.TrimSpace(name)}
-			queues[queue.Partition] = queue
-			names, defaults = nil, false
-			continue
-		}
-		if queue == nil {
-			continue
-		}
-		if at := slices.Index(names, "RUNLIMIT"); at >= 0 && !defaults {
-			if values := lsfLimitRe.FindAllStringSubmatch(line, -1); at < len(values) && values[at][2] == "min" {
-				if minutes, err := strconv.ParseFloat(values[at][1], 64); err == nil {
-					queue.MaxTime = time.Duration(minutes * float64(time.Minute))
-				}
-			}
-		}
-		if rest, ok := strings.CutPrefix(line, "DEFAULT LIMITS:"); ok {
-			line, defaults = rest, true
-		} else if rest, ok := strings.CutPrefix(line, "MAXIMUM LIMITS:"); ok {
-			line, defaults = rest, false
-		}
-		names = strings.Fields(line)
-		if slices.ContainsFunc(names, func(name string) bool { return !strings.HasSuffix(name, "LIMIT") }) {
-			names = nil
-		}
-	}
-	delete(queues, "")
-	return queues
-}
-
-// getQueueLimits queries LSF for queue resource limits using bqueues.
-// maxCpus/maxMemMB (from getHostResources) are merged in to avoid re-querying hosts.
-func (l *lsfClient) getQueueLimits(ctx context.Context, maxCpus int, maxMemMB int64, gpuInfo []model.GpuInfo) ([]model.ResourceLimits, error) {
-	output, err := command.Run(ctx, "LSF", "query-queues", l.bqueuesBin, "-l")
-	if err != nil {
-		return nil, model.NewClusterError("LSF", "query queues", command.WithOutput(err, output))
-	}
-
-	queueLimits := parseLsfQueues(string(output))
-
-	// Merge host-level maxima into each queue that has no config-set value.
-	if maxCpus > 0 || maxMemMB > 0 {
-		for queueName, limit := range queueLimits {
-			if limit.MaxCpusPerNode == 0 && maxCpus > 0 {
-				limit.MaxCpusPerNode = maxCpus
-			}
-			if limit.MaxMemMBPerNode == 0 && maxMemMB > 0 {
-				limit.MaxMemMBPerNode = maxMemMB
-			}
-			queueLimits[queueName] = limit
-		}
-	}
-
-	// Convert map to slice
-	limits := make([]model.ResourceLimits, 0, len(queueLimits))
-
-	// Calculate GPU count per queue from GPU info
-	gpusByQueue := make(map[string]int)
-	for _, gpu := range gpuInfo {
-		queue := gpu.Partition
-		if queue == "" {
-			// If no queue assigned, add to all queues
-			for qName := range queueLimits {
-				gpusByQueue[qName] += gpu.Total
-			}
-		} else {
-			gpusByQueue[queue] += gpu.Total
-		}
-	}
-
-	for queueName, limit := range queueLimits {
-		// Assign GPU count for this queue
-		if maxGpus, ok := gpusByQueue[queueName]; ok {
-			limit.MaxGpus = maxGpus
-		}
-		limits = append(limits, *limit)
-	}
-
-	// Sort by queue name for consistent output
-	sort.Slice(limits, func(i, j int) bool {
-		return limits[i].Partition < limits[j].Partition
-	})
-
-	return limits, nil
-}
-
-// getGpuInfo queries LSF for the GPUs of every host using lshosts -gpu. Without -w it cuts long model names.
-func (l *lsfClient) getGpuInfo(ctx context.Context) ([]model.GpuInfo, error) {
-	output, err := command.Run(ctx, "LSF", "query-gpu-info", l.lshostsBin, "-gpu", "-w")
-	if err != nil {
-		return nil, model.NewClusterError("LSF", "query GPU info", command.WithOutput(err, output))
-	}
-	return parseLshostsGpu(string(output)), nil
-}
-
-// parseLshostsGpu reads lshosts -gpu rows of "HOST_NAME gpu_id gpu_model gpu_driver ...".
-//   - There is one row per GPU, so a model's total is its row count. Models keep the order of their first row.
-//   - Only the first row of a host names it. The others start with a space.
-//   - The queue is not known, so the partition stays empty.
-func parseLshostsGpu(output string) []model.GpuInfo {
-	var gpus []model.GpuInfo
-	idx := make(map[string]int)
-	for _, line := range strings.Split(output, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) > 0 && !strings.HasPrefix(line, " ") {
-			fields = fields[1:]
-		}
-		if len(fields) < 2 {
-			continue
-		}
-		if _, err := strconv.Atoi(fields[0]); err != nil {
-			continue
-		}
-		gpu := fields[1]
-		i, ok := idx[gpu]
-		if !ok {
-			gpus = append(gpus, model.GpuInfo{Type: gpu})
-			i = len(gpus) - 1
-			idx[gpu] = i
-		}
-		gpus[i].Total++
-		gpus[i].Available++ // LSF does not report how many are in use here
-	}
-	return gpus
 }
 
 // parseLsfHostMemoryMB reads an lshosts memory figure such as "31.9G", "65536M" or "262144".

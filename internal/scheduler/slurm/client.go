@@ -128,13 +128,17 @@ func (s *slurmClient) Submit(ctx context.Context, scriptPath string, deps []mode
 	}
 
 	// Parse job ID from output
-	matches := s.jobIDRe.FindStringSubmatch(string(output))
-	if len(matches) < 2 {
-		return model.JobID{}, fmt.Errorf("%w: %s", model.ErrJobIDParseFailed, string(output))
+	if m := s.jobIDRe.FindStringSubmatch(string(output)); m != nil {
+		return model.JobID{Job: m[1]}, nil
 	}
-
-	return model.JobID{Job: matches[1]}, nil
+	if m := slurmParsableRe.FindAllStringSubmatch(string(output), -1); len(m) == 1 {
+		return model.JobID{Job: m[0][1]}, nil
+	}
+	return model.JobID{}, model.JobIDUnknown(output)
 }
+
+// slurmParsableRe matches the line that sbatch prints for a script with --parsable, the ID and maybe the cluster: "123;name".
+var slurmParsableRe = regexp.MustCompile(`(?m)^(\d+)(?:;\S+)?[ \t\r]*$`)
 
 // ClusterInfo retrieves SLURM cluster configuration. A failed sinfo call is returned and not cached.
 func (s *slurmClient) ClusterInfo(ctx context.Context) (*model.ClusterInfo, error) {

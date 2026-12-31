@@ -14,6 +14,10 @@
 - LSF `-W` takes minutes and `HH:MM`, so LSF and PBS have separate time parsers.
 - A time is rounded up to a minute. LSF ends a job of `-W 00:00` at once.
 
+## Submit
+
+- `bsub` prints no ID with `BSUB_QUIET=Y` in the environment, so it runs without that variable. Measured on 10.1.0.15.
+
 ## Memory
 
 - `LSB_MCPU_HOSTS` lists the ranks of each host, such as `n1 8 n2 4`. A rank with `affinity[core(2)]` counts once. Measured on 10.1 with four hosts.

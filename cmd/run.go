@@ -1839,6 +1839,9 @@ func submitRunJob(ctx context.Context, sched model.Client, originScriptPath, con
 
 	// Submit the job with typed dependencies
 	jobID, err := sched.Submit(ctx, jobScriptPath, deps)
+	if errors.Is(err, model.ErrJobIDUnknown) {
+		return err
+	}
 	if err != nil {
 		return fmt.Errorf("failed to submit job: %w", err)
 	}

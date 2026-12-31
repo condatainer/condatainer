@@ -129,7 +129,8 @@ func (l *lsfClient) Submit(ctx context.Context, scriptPath string, deps []model.
 	// LSF reads the script from stdin, so bsub runs under a shell: bsub < script.lsf
 	words := append([]string{l.bsubBin}, buildLsfArgs(deps)...)
 	shellCmd := utils.ShellWords(words) + " < " + utils.ShellWord(scriptPath)
-	output, err := command.Run(ctx, "LSF", "submit", "bash", "-c", shellCmd)
+	// With BSUB_QUIET in the user's shell bsub does not print the ID.
+	output, err := command.RunEnv(ctx, command.EnvWithout("BSUB_QUIET"), "LSF", "submit", "bash", "-c", shellCmd)
 	if err != nil {
 		return model.JobID{}, model.NewSubmissionError("LSF", filepath.Base(scriptPath), string(output), err)
 	}
@@ -137,7 +138,7 @@ func (l *lsfClient) Submit(ctx context.Context, scriptPath string, deps []model.
 	// Parse job ID from output like "Job <12345> is submitted to queue <normal>."
 	matches := l.jobIDRe.FindStringSubmatch(string(output))
 	if len(matches) < 2 {
-		return model.JobID{}, fmt.Errorf("%w: %s", model.ErrJobIDParseFailed, string(output))
+		return model.JobID{}, model.JobIDUnknown(output)
 	}
 
 	return model.JobID{Job: matches[1]}, nil

@@ -1,9 +1,12 @@
 package slurm
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -170,5 +173,21 @@ func TestBuildSlurmSubmitArgs(t *testing.T) {
 				t.Errorf("buildSlurmSubmitArgs() = %v; want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestSlurmReadsTheJobIDOfAParsableScript(t *testing.T) {
+	for said, want := range map[string]string{
+		"echo Submitted batch job 7": "7",
+		"echo 7":                     "7",
+		"echo 'SITE: 2 notes' >&2; echo '7;name'": "7",
+		"echo 2; echo 7": "",
+		"":               "",
+	} {
+		s := &slurmClient{sbatchBin: schedulertest.FakeTool(t, said), jobIDRe: regexp.MustCompile(`Submitted batch job (\d+)`)}
+		id, err := s.Submit(context.Background(), "job.sbatch", nil)
+		if id.String() != want || errors.Is(err, model.ErrJobIDUnknown) != (want == "") {
+			t.Errorf("%q: id = %q, %v; want %q", said, id, err, want)
+		}
 	}
 }

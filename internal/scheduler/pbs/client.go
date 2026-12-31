@@ -172,10 +172,36 @@ func (p *pbsClient) Submit(ctx context.Context, scriptPath string, deps []model.
 
 	jobID, ok := parsePbsJobID(strings.TrimSpace(pbsJobIDRe.FindString(string(output))))
 	if !ok {
-		return model.JobID{}, fmt.Errorf("%w: %s", model.ErrJobIDParseFailed, string(output))
+		jobID, ok = p.findSubmitted(ctx, scriptPath)
 	}
-
+	if !ok {
+		return model.JobID{}, model.JobIDUnknown(output)
+	}
 	return jobID, nil
+}
+
+// findSubmitted finds the job of a script that qsub took without printing an ID, as a site can set with default_qsub_arguments.
+//   - A job keeps the arguments of its qsub, and they end with the script.
+//   - Only a single match counts. A job that has already ended is not in the answer.
+func (p *pbsClient) findSubmitted(ctx context.Context, scriptPath string) (model.JobID, bool) {
+	if !filepath.IsAbs(scriptPath) {
+		return model.JobID{}, false
+	}
+	doc, _, err := p.askJobs(ctx, "find-job")
+	if err != nil {
+		return model.JobID{}, false
+	}
+	doc.keepOwn()
+	var found []string
+	for id, job := range doc.Jobs {
+		if strings.HasSuffix(" "+job.Arguments, " "+scriptPath) {
+			found = append(found, id)
+		}
+	}
+	if len(found) != 1 {
+		return model.JobID{}, false
+	}
+	return parsePbsJobID(found[0])
 }
 
 // ClusterInfo reads the nodes, the queues and the server of PBS, each with one call.

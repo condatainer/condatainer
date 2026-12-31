@@ -3,13 +3,16 @@ package pbs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/scheduler/schedulertest"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // qsub says the same for any -J it refuses, so the limit is named only when the script has one.
@@ -43,8 +46,40 @@ func TestPbsJobIDIsReadApartFromNotes(t *testing.T) {
 		}
 	}
 	_, err := (&pbsClient{qsubBin: schedulertest.FakeTool(t, "echo no job here")}).Submit(context.Background(), "job.pbs", nil)
-	if !errors.Is(err, model.ErrJobIDParseFailed) {
-		t.Errorf("no ID: error = %v, want ErrJobIDParseFailed", err)
+	if !errors.Is(err, model.ErrJobIDUnknown) {
+		t.Errorf("no ID: error = %v, want ErrJobIDUnknown", err)
+	}
+}
+
+func TestPbsFindsAJobThatQsubGaveNoIDFor(t *testing.T) {
+	me := utils.CurrentUsername()
+	job := func(id, owner, arguments string) string {
+		return fmt.Sprintf(`"%s":{"Job_Owner":"%s@pbs","Submit_arguments":"%s"}`, id, owner, arguments)
+	}
+	for name, tc := range map[string]struct {
+		jobs []string
+		want string
+	}{
+		"one job":          {[]string{job("7.srv", me, "-W depend=afterok:1 /l og/a.pbs"), job("8.srv", me, "/l og/b.pbs")}, "7.srv"},
+		"an array":         {[]string{job("7[].srv", me, "/l og/a.pbs")}, "7[].srv"},
+		"another user's":   {[]string{job("7.srv", me+"x", "/l og/a.pbs")}, ""},
+		"a longer path":    {[]string{job("7.srv", me, "/x/l og/a.pbs")}, ""},
+		"two jobs":         {[]string{job("7.srv", me, "/l og/a.pbs"), job("8.srv", me, "/l og/a.pbs")}, ""},
+		"it already ended": {nil, ""},
+	} {
+		p := &pbsClient{qsubBin: schedulertest.FakeTool(t, ""),
+			qstatBin: schedulertest.FakeTool(t, "echo '{\"Jobs\":{"+strings.Join(tc.jobs, ",")+"}}'")}
+		id, err := p.Submit(context.Background(), "/l og/a.pbs", nil)
+		if id.String() != tc.want || errors.Is(err, model.ErrJobIDUnknown) != (tc.want == "") {
+			t.Errorf("%s: id = %q, %v; want %q", name, id, err, tc.want)
+		}
+	}
+}
+
+func TestPbsJobScriptLeavesOutTheOptionThatHidesTheID(t *testing.T) {
+	lines, err := pbsDirectives(&model.JobSpec{Specs: &model.ScriptSpecs{RemainingFlags: []string{"-z", "-r n"}}}, model.Host{})
+	if err != nil || slices.Contains(lines, "-z") || !slices.Contains(lines, "-r n") {
+		t.Errorf("directives = %q, %v; want -r n and no -z", lines, err)
 	}
 }
 

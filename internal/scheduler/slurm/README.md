@@ -19,6 +19,12 @@
   - Measured on 23.11.4 with `scontrol requeue`, for a job and for the tasks of an array.
 - A requeued job is `PENDING` for about two minutes, the site's delay before it may start again.
 
+## Submit
+
+- `sbatch` prints only `123` or `123;cluster` for a script with `--parsable`, so a line of that form is the ID too.
+  - A site can print lines of its own, so it counts only when there is one such line.
+  - Measured on 20.11, 21.08, 22.05, 23.11 and 24.11. `SBATCH_PARSABLE` and `SBATCH_QUIET` in the shell do nothing.
+
 ## Job variables
 
 - `SLURM_CPUS_PER_TASK` is per rank.

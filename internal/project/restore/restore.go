@@ -251,8 +251,12 @@ func run(ctx context.Context, root string, l *lock.Lock, opts Options) (*Report,
 					Artifact: step.Artifact, Name: step.Name, Cause: cause, Destination: step.Destination})
 				stopped[step.Artifact] = cause
 			case err != nil:
+				reason := fmt.Sprintf("cannot submit: %v", err)
+				if errors.Is(err, model.ErrJobIDUnknown) {
+					reason = err.Error()
+				}
 				report.Failures = append(report.Failures, Failure{Artifact: step.Artifact, Name: step.Name,
-					Destination: step.Destination, Reason: fmt.Sprintf("cannot submit: %v", err)})
+					Destination: step.Destination, Reason: reason})
 				stopped[step.Artifact] = step.Artifact
 			default:
 				report.Submitted = append(report.Submitted, *submitted)

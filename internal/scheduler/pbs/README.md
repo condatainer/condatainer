@@ -39,6 +39,15 @@
 - PBS ships its own `mpiexec` and adds its directory to every `PATH`. It only starts another `mpiexec`, and a job without one fails.
   - So it is not taken as the host's MPI, and the real one is called directly.
 
+## Submit
+
+- `qsub -z` prints no ID, so a script's `-z` is not written. Measured on 18.1.4 and 23.06.06.
+- A site can set it in `default_qsub_arguments`, and no option of `qsub` turns it off.
+  - The job is then found by `Submit_arguments`, which ends with the path of the script. Every job script has a name of its own.
+  - A match by job name or by time could be another job. So could one of several, and the ID is then unknown.
+  - `qstat -f` is asked without `-x`, which fails on 23.06.06 with no job history. A job that has ended by then is not found.
+- A job with an unknown ID keeps its files, since it may run.
+
 ## Arrays
 
 - PBS Pro 19.0.0 refuses a limit, `-J 1-5%2`, and OpenPBS 23.06.06 takes and obeys it. The first version with it is not known.

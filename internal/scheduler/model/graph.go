@@ -28,7 +28,7 @@ var ErrParentNotSubmitted = errors.New("a job it waits for was not submitted")
 // SubmitGraph submits the jobs of g in order.
 //   - done is called for each node as soon as it is settled, with the ID of its job or why there is none.
 //   - A node that waits for one that was not submitted is not submitted, and gets ErrParentNotSubmitted.
-//   - The script of a refused job is removed. An interrupted submission keeps it, since the scheduler may have taken the job.
+//   - The script of a refused job is removed. An interrupted submission and one without an ID keep it, since the job may run.
 //   - An error from done ends the graph and is returned. The nodes left are not submitted, and done is not called for them.
 func SubmitGraph(ctx context.Context, s Client, g Graph, done func(Node, JobID, error) error) error {
 	ids := make(map[string]string, len(g.Jobs))
@@ -64,7 +64,7 @@ func submitNode(ctx context.Context, s Client, node Node, ids map[string]string)
 		return JobID{}, err
 	}
 	id, err := s.Submit(ctx, script, deps)
-	if err != nil && ctx.Err() == nil {
+	if err != nil && ctx.Err() == nil && !errors.Is(err, ErrJobIDUnknown) {
 		s.Kind().removeScript(script)
 	}
 	return id, err

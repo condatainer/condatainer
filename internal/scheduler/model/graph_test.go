@@ -14,12 +14,16 @@ import (
 type graphClient struct {
 	Client
 	refuse string
+	noID   bool // takes the refused script, and its ID is unknown
 	calls  []string
 }
 
 func (c *graphClient) Kind() *Kind { return &Kind{} }
 
 func (c *graphClient) Submit(_ context.Context, script string, deps []Dependency) (JobID, error) {
+	if script == c.refuse && c.noID {
+		return JobID{}, JobIDUnknown(nil)
+	}
 	if script == c.refuse {
 		return JobID{}, errors.New("refused")
 	}
@@ -83,12 +87,13 @@ func TestSubmitGraphPassesTheIDsOfTheNodesBefore(t *testing.T) {
 	}
 }
 
-// A refused job leaves neither its script nor its submit file. An interrupted submission leaves both, as does a job that was taken.
+// A refused job leaves neither its script nor its submit file. An interrupted submission leaves both, as does a job that was taken, with an ID or without.
 func TestSubmitGraphRemovesTheScriptOfARefusedJob(t *testing.T) {
-	for name, tc := range map[string]struct{ refused, interrupted, kept bool }{
+	for name, tc := range map[string]struct{ refused, interrupted, noID, kept bool }{
 		"taken":       {kept: true},
 		"refused":     {refused: true},
 		"interrupted": {refused: true, interrupted: true, kept: true},
+		"without ID":  {refused: true, noID: true, kept: true},
 	} {
 		dir := t.TempDir()
 		run, submit := filepath.Join(dir, "a--1.0.sh"), filepath.Join(dir, "a--1.0.sub")
@@ -103,7 +108,7 @@ func TestSubmitGraphRemovesTheScriptOfARefusedJob(t *testing.T) {
 		}
 		c := &subClient{}
 		if tc.refused {
-			c.refuse = submit
+			c.refuse, c.noID = submit, tc.noID
 		}
 		SubmitGraph(ctx, c, Graph{Jobs: []Node{{Name: "a", Script: script(submit)}}}, func(Node, JobID, error) error { return nil }) //nolint:errcheck
 		cancel()

@@ -1,7 +1,11 @@
 package lsf
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"reflect"
+	"regexp"
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/scheduler/model"
@@ -151,5 +155,18 @@ func TestBuildLsfArgs(t *testing.T) {
 				t.Errorf("buildLsfArgs() = %v; want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestLsfSubmitAsksForTheJobID(t *testing.T) {
+	t.Setenv("BSUB_QUIET", "Y")
+	script := filepath.Join(t.TempDir(), "job.lsf")
+	if err := os.WriteFile(script, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l := &lsfClient{jobIDRe: regexp.MustCompile(`Job <(\d+)> is submitted`),
+		bsubBin: schedulertest.FakeTool(t, `[ -n "$BSUB_QUIET" ] || echo "Job <7> is submitted to queue <normal>."`)}
+	if id, err := l.Submit(context.Background(), script, nil); err != nil || id.String() != "7" {
+		t.Errorf("id = %q, %v; want 7", id, err)
 	}
 }

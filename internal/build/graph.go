@@ -2,6 +2,7 @@ package build
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -484,6 +485,9 @@ func (bg *BuildGraph) runSchedulerStep() error {
 	}
 
 	return model.SubmitGraph(bg.ctx, bg.scheduler, graph, func(node model.Node, id model.JobID, err error) error {
+		if errors.Is(err, model.ErrJobIDUnknown) {
+			return fmt.Errorf("%s: %w", node.Name, err)
+		}
 		if err != nil {
 			return fmt.Errorf("failed to submit job for %s: %w", node.Name, err)
 		}

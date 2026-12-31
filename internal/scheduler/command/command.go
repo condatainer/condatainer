@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -49,6 +50,18 @@ func Env() []string {
 		}
 	}
 	return append(env, "HOME="+real)
+}
+
+// EnvWithout is Env without the named variables.
+func EnvWithout(names ...string) []string {
+	env := Env()
+	if env == nil {
+		env = os.Environ()
+	}
+	return slices.DeleteFunc(env, func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		return slices.Contains(names, name)
+	})
 }
 
 // WithOutput is err followed by what the command printed, since that is where the scheduler says why it failed.

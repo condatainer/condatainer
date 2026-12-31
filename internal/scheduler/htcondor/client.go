@@ -93,7 +93,7 @@ func (h *htcondorClient) Submit(ctx context.Context, scriptPath string, deps []m
 	// Example: "1 job(s) submitted to cluster 12345."
 	matches := h.jobIDRe.FindStringSubmatch(string(output))
 	if len(matches) < 2 {
-		return model.JobID{}, fmt.Errorf("%w: %s", model.ErrJobIDParseFailed, string(output))
+		return model.JobID{}, model.JobIDUnknown(output)
 	}
 
 	return model.JobID{Job: matches[1]}, nil

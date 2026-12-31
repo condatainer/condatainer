@@ -448,6 +448,10 @@ func ExecutePlan(ctx context.Context, plan *RunPlan) (string, error) {
 	if plan.submits() {
 		logger.Info("Submitting helper job", "name", plan.Options.ScriptName)
 		jobID, err := plan.Scheduler.Submit(ctx, wrapperPath, nil)
+		if errors.Is(err, model.ErrJobIDUnknown) {
+			// The job may run, and it needs its state directory.
+			return "", err
+		}
 		if err != nil {
 			os.RemoveAll(stateDir)
 			return "", fmt.Errorf("job submission failed: %w", err)

@@ -21,7 +21,10 @@ func pbsDirectives(job *model.JobSpec, _ model.Host) ([]string, error) {
 
 	// Write the directives not consumed by Spec or Control
 	for _, flag := range specs.RemainingFlags {
-		d.Add("%s", flag)
+		// With -z qsub does not print the ID of the job.
+		if flag != "-z" {
+			d.Add("%s", flag)
+		}
 	}
 	// The job gets the whole submit environment. A script's own -v only adds.
 	if !slices.Contains(specs.RemainingFlags, "-V") {

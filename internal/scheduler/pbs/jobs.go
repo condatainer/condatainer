@@ -42,6 +42,7 @@ type pbsJob struct {
 	Output     string              `json:"Output_Path"`
 	Error      string              `json:"Error_Path"`
 	ArrayIndex pbsValue            `json:"array_index"`
+	Arguments  string              `json:"Submit_arguments"`
 }
 
 var pbsUnknownJobRe = regexp.MustCompile(`Unknown Job Id (\S+)`)

@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -35,8 +36,8 @@ var (
 	// ErrJobSubmissionFailed indicates job submission failed
 	ErrJobSubmissionFailed = errors.New("job submission failed")
 
-	// ErrJobIDParseFailed indicates parsing job ID from output failed
-	ErrJobIDParseFailed = errors.New("failed to parse job ID from scheduler output")
+	// ErrJobIDUnknown indicates the scheduler took the job and its ID could not be read
+	ErrJobIDUnknown = errors.New("the job was submitted and may run, but its ID is unknown")
 
 	// ErrClusterInfoUnavailable indicates cluster information is not available
 	ErrClusterInfoUnavailable = errors.New("cluster information unavailable")
@@ -117,6 +118,15 @@ func (e *ScriptCreationError) Error() string {
 
 func (e *ScriptCreationError) Unwrap() error {
 	return e.Err
+}
+
+// JobIDUnknown is ErrJobIDUnknown with what the scheduler printed, if anything.
+func JobIDUnknown(output []byte) error {
+	text := strings.TrimSpace(string(output))
+	if text == "" {
+		return ErrJobIDUnknown
+	}
+	return fmt.Errorf("%w\nOutput: %s", ErrJobIDUnknown, text)
 }
 
 // NewSubmissionError creates a new SubmissionError

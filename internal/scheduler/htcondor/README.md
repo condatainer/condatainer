@@ -6,6 +6,9 @@
   - A vanilla job is one HTCondor slot on one machine, and MPI across machines needs the parallel universe.
   - MPI inside one container needs nothing from CondaTainer: the script asks for one large job and runs its own `mpiexec`.
 - A job asks for the memory of its one rank, whether the spec gave it per node or per CPU.
+- `request_memory` is written with a unit, `300MB`. A site refuses a bare number with `SUBMIT_REQUEST_MISSING_UNITS = error`.
+  - 24.0 and 26.0 have that rule, and 9.0, 10.0 and 23.0 ignore it. All five take `300MB`.
+- A memory is rounded up to a MB, as HTCondor does: `0.3GB` is 308. Measured on 9.0, 24.0 and 26.0.
 - Every line of a user's submit file reaches the job, but those that describe the user's own executable.
   - Sites give meaning to names of their own, such as `+JobFlavour`, so no list of keys can be complete.
   - A dropped line that would have an effect gets a warning. `queue` is one, since a run is one job.

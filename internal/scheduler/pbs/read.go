@@ -57,11 +57,11 @@ func parsePbsChunk(chunkStr string) (pbsChunkSpec, error) {
 			}
 			chunk.ompthreads = v
 		case strings.HasPrefix(part, "mem="):
-			v, err := directive.ParseMemoryMB(strings.TrimPrefix(part, "mem="))
+			kb, err := parsePbsMemory(strings.TrimPrefix(part, "mem="))
 			if err != nil {
 				return chunk, fmt.Errorf("invalid mem value %q: %w", part, err)
 			}
-			chunk.memMB = v
+			chunk.memMB = (kb + 1023) / 1024
 		case strings.HasPrefix(part, "ngpus="):
 			v, err := strconv.Atoi(strings.TrimPrefix(part, "ngpus="))
 			if err != nil {

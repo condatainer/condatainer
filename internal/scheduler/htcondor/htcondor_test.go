@@ -707,6 +707,9 @@ func TestHTCondorMemoryParsing(t *testing.T) {
 		{"KB suffix", "1048576KB", 1024, false},
 		{"TB suffix", "1TB", 1048576, false},
 		{"Empty string", "", 0, true},
+		{"A fraction", "1.5GB", 1536, false},
+		{"Rounded up", "0.3 g", 308, false},
+		{"KB rounded up", "1500K", 2, false},
 	}
 
 	for _, tt := range tests {
@@ -1112,7 +1115,7 @@ func TestHTCondorRequestsTheMemoryOfTheTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	sub, _ := os.ReadFile(subPath)
-	if !strings.Contains(string(sub), "request_memory = 4096\n") {
+	if !strings.Contains(string(sub), "request_memory = 4096MB\n") {
 		t.Errorf("submit file:\n%s", sub)
 	}
 	sh, _ := os.ReadFile(filepath.Join(dir, "permem.sh"))

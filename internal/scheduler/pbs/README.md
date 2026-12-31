@@ -29,6 +29,8 @@
 - A select resource outside `ncpus`, `mpiprocs`, `ompthreads`, `mem` and `ngpus` is kept as written, in the same order, and written into every chunk.
   - Site resources such as `gpu_id` or a GPU model mean nothing to another scheduler, so only PBS writes them.
   - Chunks that differ in them, or a part that is not `key=value`, leave the script unparsed.
+- A size without a unit is bytes, and `30mw` is 30 megawords of 8 bytes, 240 MB. Measured on 23.06.06.
+  - PBS takes `300m` for `300mb`, and refuses a fraction.
 - `ompthreads` is the CPUs per rank, written in every chunk with more than one rank.
   - A read value that differs has no field in the spec, so the script is unparsed.
   - A script that wants other thread counts sets `OMP_NUM_THREADS` in its body.

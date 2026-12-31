@@ -3,10 +3,11 @@ package htcondor
 import (
 	"bytes"
 	"fmt"
+	"math"
+	"regexp"
 	"strconv"
 	"strings"
 
-	"github.com/condatainer/condatainer/internal/scheduler/directive"
 	"github.com/condatainer/condatainer/internal/scheduler/model"
 )
 
@@ -70,7 +71,8 @@ func htcondorSubmitFile(job *model.JobSpec, script string) []byte {
 		}
 		// The one rank's memory, whether the spec gave it per node or per CPU.
 		if mem := specs.Spec.GetMemPerRankMB(); mem > 0 {
-			fmt.Fprintf(w, "request_memory = %d\n", mem)
+			// A site can refuse a number without a unit.
+			fmt.Fprintf(w, "request_memory = %dMB\n", mem)
 		}
 		if specs.Spec.Gpu != nil && specs.Spec.Gpu.Count > 0 {
 			fmt.Fprintf(w, "request_gpus = %d\n", specs.Spec.Gpu.Count)
@@ -118,19 +120,26 @@ func htcondorSubmitFile(job *model.JobSpec, script string) []byte {
 	return w.Bytes()
 }
 
-// parseHTCondorMemory parses HTCondor memory specifications.
-// HTCondor default unit is MB if no suffix is provided.
+// htcondorMemoryRe is an amount of memory: a number and K, M, G or T, with or without a B.
+var htcondorMemoryRe = regexp.MustCompile(`(?i)^([0-9]+(?:\.[0-9]+)?)\s*(?:([KMGT])B?)?$`)
+
+// parseHTCondorMemory reads the value of request_memory in MB, rounded up as HTCondor does. A number without a unit is MB.
 func parseHTCondorMemory(memStr string) (int64, error) {
-	memStr = strings.TrimSpace(memStr)
-	if memStr == "" {
-		return 0, fmt.Errorf("%w: empty memory string", model.ErrInvalidMemoryFormat)
+	m := htcondorMemoryRe.FindStringSubmatch(strings.TrimSpace(memStr))
+	if m == nil {
+		return 0, fmt.Errorf("%w: %q", model.ErrInvalidMemoryFormat, memStr)
 	}
-
-	// Check if it's a plain number (default MB in HTCondor)
-	if val, err := strconv.ParseInt(memStr, 10, 64); err == nil {
-		return val, nil
+	value, err := strconv.ParseFloat(m[1], 64)
+	if err != nil {
+		return 0, fmt.Errorf("%w: %q", model.ErrInvalidMemoryFormat, memStr)
 	}
-
-	// Try with unit suffix
-	return directive.ParseMemoryMB(memStr)
+	switch strings.ToUpper(m[2]) {
+	case "K":
+		value /= 1024
+	case "G":
+		value *= 1024
+	case "T":
+		value *= 1024 * 1024
+	}
+	return int64(math.Ceil(value)), nil
 }

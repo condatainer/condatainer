@@ -578,31 +578,18 @@ func TestPbsResourceParsing(t *testing.T) {
 	}
 }
 
-func TestPbsMemoryParsing(t *testing.T) {
-	t.Run("parsePbsMemory (returns KB)", func(t *testing.T) {
-		tests := []struct {
-			input  string
-			wantKB int64
-		}{
-			{"8gb", 8 * 1024 * 1024},
-			{"1024mb", 1024 * 1024},
-			{"4096kb", 4096},
-			{"1tb", 1024 * 1024 * 1024},
-			{"1048576b", 1024},
+func TestPbsMemoryIsReadInKB(t *testing.T) {
+	for text, want := range map[string]int64{
+		"8gb": 8 << 20, "1024mb": 1 << 20, "4096kb": 4096, "1tb": 1 << 30, "300M": 300 << 10,
+		"314572800": 300 << 10, "1048576b": 1024, "1500": 2, "0": 0,
+		"30mw": 240 << 10, "1024w": 8,
+		"1.5gb": -1, "300q": -1, "": -1,
+	} {
+		kb, err := parsePbsMemory(text)
+		if (err != nil) != (want < 0) || (err == nil && kb != want) {
+			t.Errorf("%q = %d KB, %v; want %d", text, kb, err, want)
 		}
-
-		for _, tt := range tests {
-			kb, err := parsePbsMemory(tt.input)
-			if err != nil {
-				t.Errorf("parsePbsMemory(%q) error: %v", tt.input, err)
-				continue
-			}
-			if kb != tt.wantKB {
-				t.Errorf("parsePbsMemory(%q) = %d KB; want %d KB", tt.input, kb, tt.wantKB)
-			}
-		}
-	})
-
+	}
 }
 
 func TestPbsReadsAScript(t *testing.T) {

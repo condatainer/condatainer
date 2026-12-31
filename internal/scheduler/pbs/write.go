@@ -2,6 +2,7 @@ package pbs
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -258,30 +259,25 @@ func pbsSelectChunkBody(count, ncpus, mpiprocs int, memMB int64, ngpus int, extr
 	return strings.Join(parts, ":")
 }
 
-// parsePbsMemory parses PBS memory format (e.g., "8gb", "1024mb", "1048576kb")
+// pbsMemoryRe is a PBS size: a whole number, a multiple and b for bytes or w for words.
+var pbsMemoryRe = regexp.MustCompile(`^([0-9]+)([kmgtp]?)([bw]?)$`)
+
+// parsePbsMemory reads a PBS size such as "8gb", "300m", "30mw" or "1048576" in KB, rounded up.
+//   - A number without a unit is bytes. A word is 8 bytes.
 func parsePbsMemory(memStr string) (int64, error) {
-	memStr = strings.ToLower(strings.TrimSpace(memStr))
-
-	var value int64
-	var unit string
-
-	n, err := fmt.Sscanf(memStr, "%d%s", &value, &unit)
-	if err != nil && n == 0 {
-		return 0, fmt.Errorf("invalid memory format: %s", memStr)
+	m := pbsMemoryRe.FindStringSubmatch(strings.ToLower(strings.TrimSpace(memStr)))
+	if m == nil {
+		return 0, fmt.Errorf("%w: %s", model.ErrInvalidMemoryFormat, memStr)
 	}
-
-	switch unit {
-	case "tb":
-		return value * 1024 * 1024 * 1024, nil // Return in KB
-	case "gb":
-		return value * 1024 * 1024, nil // Return in KB
-	case "mb":
-		return value * 1024, nil // Return in KB
-	case "kb", "":
-		return value, nil // Already in KB
-	case "b":
-		return value / 1024, nil // Convert to KB
-	default:
-		return value, nil
+	value, err := strconv.ParseInt(m[1], 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("%w: %s", model.ErrInvalidMemoryFormat, memStr)
 	}
+	if m[3] == "w" {
+		value *= 8
+	}
+	if m[2] == "" {
+		return (value + 1023) / 1024, nil
+	}
+	return value << (10 * strings.Index("kmgtp", m[2])), nil
 }

@@ -950,6 +950,17 @@ func TestHTCondorNoTimeHasNoLimit(t *testing.T) {
 	}
 }
 
+// A submit file asks for a job, also when it names only its script.
+func TestHTCondorSubmitFileWithoutResources(t *testing.T) {
+	specs, err := parseHTCondor("job.sub", []string{"executable = /data/job.sh", "queue"}, model.Host{Bin: "/usr/bin/condor_submit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !model.HasSchedulerSpecs(specs) || specs.ScriptPath != "/data/job.sh" || specs.Spec == nil || specs.Spec.CpusPerRank != model.GetSpecDefaults().CpusPerRank {
+		t.Errorf("specs = %+v, want a job of the script with the default resources", specs)
+	}
+}
+
 // An account and a GPU type have no line in a submit file, and the user is told.
 func TestHTCondorIgnored(t *testing.T) {
 	specs := &model.ScriptSpecs{Control: model.RuntimeConfig{Account: "lab"}, Spec: &model.ResourceSpec{Gpu: &model.GpuSpec{Type: "a100", Count: 2}}}

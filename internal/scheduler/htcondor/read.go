@@ -18,6 +18,7 @@ import (
 //   - ScriptPath is the executable it names. A relative one is resolved against initialdir, else against the current directory.
 //   - A line that is neither read nor replaced goes to RemainingFlags, and so to the job.
 //   - The parallel universe leaves the file unparsed, since its job runs on several machines.
+//   - A file with an executable asks for a job, also when no other line is a directive.
 //   - A file with no time that is read here has none. Another scheduler gives it the default, since the site's own lines are lost there.
 func parseHTCondor(path string, lines []string, h model.Host) (*model.ScriptSpecs, error) {
 	lines, queue := submitStatements(lines)
@@ -37,10 +38,14 @@ func parseHTCondor(path string, lines []string, h model.Host) (*model.ScriptSpec
 		}
 	}
 	specs, err := directive.Parse(executable, lines, htcondorDirectiveLines, parseHTCondorControl, resources)
-	if err == nil && h.Bin == "" && specs.Spec != nil && specs.Spec.Time == 0 {
+	if err != nil {
+		return nil, err
+	}
+	specs.HasDirectives = specs.HasDirectives || executable != ""
+	if h.Bin == "" && specs.Spec != nil && specs.Spec.Time == 0 {
 		specs.Spec.Time = model.GetSpecDefaults().Time
 	}
-	return specs, err
+	return specs, nil
 }
 
 // isParallelUniverse reports whether a line asks for the parallel universe, which HTCondor also names by its number.

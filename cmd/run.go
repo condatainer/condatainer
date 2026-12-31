@@ -1392,6 +1392,8 @@ func printDryRunSummary(ctx context.Context, header runscript.Header, contentScr
 			memLabel := "Mem/Rank:  "
 			if !isMPI {
 				memLabel = "Mem:       "
+			} else if scheduler.RanksShareMem(rs) {
+				memLabel = "Mem/Node:  "
 			}
 			fmt.Printf("  %s %s\n", memLabel, units.FormatSizeInput(memPerRankMB))
 			if warning := memoryGuessWarning(specs); warning != "" {

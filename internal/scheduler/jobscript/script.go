@@ -109,6 +109,14 @@ func jobScriptText(k *model.Kind, h model.Host, job *model.JobSpec, dir, name st
 	}
 	if rs != nil {
 		writeResourceExports(w, rs, k.Env.Job)
+		var memVar, nodeRanks string
+		if parts.MemVar != nil {
+			memVar = parts.MemVar(rs)
+		}
+		if parts.NodeRanks != nil {
+			nodeRanks = parts.NodeRanks(rs, h)
+		}
+		writeGivenMem(w, rs, memVar, nodeRanks)
 	}
 	writeLoginNodeExport(w)
 
@@ -256,7 +264,9 @@ func writeJobHeader(w io.Writer, jobIDVar string, specs *model.ScriptSpecs, form
 		if rs.CpusPerRank > 0 {
 			fmt.Fprintf(w, "echo \"%s %d\"\n", cpuLabel, rs.CpusPerRank)
 		}
-		if memPerRankMB := rs.GetMemPerRankMB(); memPerRankMB > 0 {
+		if rs.SharesNodeMem() {
+			fmt.Fprintf(w, "echo \"%s ${MEM}M\"\n", memLabel)
+		} else if memPerRankMB := rs.GetMemPerRankMB(); memPerRankMB > 0 {
 			fmt.Fprintf(w, "echo \"%s %s\"\n", memLabel, units.FormatSizeInput(memPerRankMB))
 		}
 		if rs.Time > 0 && formatTime != nil {

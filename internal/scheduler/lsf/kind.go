@@ -33,9 +33,17 @@ var Kind = &model.Kind{
 	},
 	Dependencies: []string{model.DependencyAfterOK, model.DependencyAfterNotOK, model.DependencyAfterAny},
 	Script: model.ScriptParts{
-		Ext: ".lsf", Directives: lsfDirectives,
+		Ext: ".lsf", Directives: lsfDirectives, NodeRanks: lsfNodeRanks,
 		JobID: "$LSB_JOBID", ArrayJobID: "$LSB_JOBID", ArrayIndex: "$LSB_JOBINDEX",
 	},
+}
+
+// lsfNodeRanks lists the ranks on each host, from pairs such as "n1 8 n2 4". A site that reserves memory for each task has none to share.
+func lsfNodeRanks(_ *model.ResourceSpec, h model.Host) string {
+	if lsfReservesPerTask(h) {
+		return ""
+	}
+	return "$(set -- $LSB_MCPU_HOSTS; while [ $# -gt 1 ]; do echo $2; shift 2; done)"
 }
 
 // lsfJobResources reads the allocated resources from LSF environment variables.

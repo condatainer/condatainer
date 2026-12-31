@@ -95,6 +95,12 @@ func (rs *ResourceSpec) GetRanks() int {
 	return n * t
 }
 
+// SharesNodeMem reports whether the ranks of a node share its memory in a number that is known only when the job starts.
+//   - It is so for several ranks with no node count and a memory for each node.
+func (rs *ResourceSpec) SharesNodeMem() bool {
+	return rs.IsMPI() && rs.Nodes <= 0 && rs.RanksPerNode <= 0 && rs.MemPerRankMB <= 0 && rs.MemPerCpuMB <= 0 && rs.MemPerNodeMB > 0
+}
+
 // GetMemPerNodeMB returns the memory of each node in MB, or 0 when it is not given or the ranks of a node are not known.
 func (rs *ResourceSpec) GetMemPerNodeMB() int64 {
 	ranks := int64(rs.RanksPerNode)

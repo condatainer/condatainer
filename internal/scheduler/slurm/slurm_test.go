@@ -1592,3 +1592,22 @@ func TestSlurmQueryFailureReportsTheToolsMessage(t *testing.T) {
 		t.Errorf("error = %v, want the tool's message", err)
 	}
 }
+
+func TestMemVarHasTheFormOfTheRequest(t *testing.T) {
+	for _, c := range []struct {
+		rs   model.ResourceSpec
+		want string
+	}{
+		{model.ResourceSpec{MemPerNodeMB: 100}, "SLURM_MEM_PER_NODE"},
+		{model.ResourceSpec{MemPerCpuMB: 100}, "SLURM_MEM_PER_CPU"},
+		{model.ResourceSpec{}, ""},
+	} {
+		if got := slurmMemVar(&c.rs); got != c.want {
+			t.Errorf("%+v = %q, want %q", c.rs, got, c.want)
+		}
+	}
+	settingstest.Override(t, "scheduler.slurm.emit_mem", "false")
+	if got := slurmMemVar(&model.ResourceSpec{MemPerNodeMB: 100}); got != "" {
+		t.Errorf("a script without its memory reads %q", got)
+	}
+}

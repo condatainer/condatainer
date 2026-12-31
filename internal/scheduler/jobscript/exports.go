@@ -123,3 +123,37 @@ func writeResourceExports(w io.Writer, rs *model.ResourceSpec, jobVar string) {
 	}
 	fmt.Fprintf(w, "export %s=\"$%s\"\n\n", ExportJobIDVar, jobVar)
 }
+
+// writeGivenMem writes lines that set MEM and MEM_GB from what the job was given, where that can differ from what rs says.
+//   - memVar holds the memory in MB, for each CPU or for each node as rs asks for it. Without a value in it the memory is that of rs.
+//   - nodeRanks is shell words with the ranks on each node, for ranks that share a node's memory. The fullest node decides, since every rank gets the same MEM.
+//   - Without a number in nodeRanks all the ranks count as on one node.
+//   - With neither it writes nothing.
+func writeGivenMem(w io.Writer, rs *model.ResourceSpec, memVar, nodeRanks string) {
+	if !rs.SharesNodeMem() {
+		nodeRanks = ""
+	}
+	export := fmt.Sprintf("export MEM_GB=$((MEM / 1024)) %[1]sMEM=$MEM %[1]sMEM_GB=$((MEM / 1024))", ExportPrefix)
+	perRank := func(mem string) string {
+		switch {
+		case rs.CpuShareMB() > 0:
+			return fmt.Sprintf("%s * %d", mem, max(rs.CpusPerRank, 1))
+		case nodeRanks != "":
+			return mem + " / _RANKS"
+		}
+		return fmt.Sprintf("%s / %d", mem, max(rs.RanksPerNode, 1))
+	}
+	if nodeRanks != "" {
+		fmt.Fprintf(w, "_RANKS=0\nfor _n in %s; do\n", nodeRanks)
+		fmt.Fprintf(w, "  if [ \"${_n%%%%(*}\" -gt $_RANKS ] 2>/dev/null; then _RANKS=${_n%%%%(*}; fi\ndone\n")
+		fmt.Fprintf(w, "if [ $_RANKS = 0 ]; then _RANKS=%d; fi\n", rs.GetRanks())
+		fmt.Fprintf(w, "export MEM=$((%s))\n%s\n", perRank(strconv.FormatInt(rs.MemPerNodeMB, 10)), export)
+	}
+	if memVar != "" {
+		fmt.Fprintf(w, "if [ \"${%s:-0}\" -gt 0 ] 2>/dev/null; then\n", memVar)
+		fmt.Fprintf(w, "  export MEM=$((%s))\n  %s\nfi\n", perRank(memVar), export)
+	}
+	if memVar != "" || nodeRanks != "" {
+		fmt.Fprintln(w)
+	}
+}

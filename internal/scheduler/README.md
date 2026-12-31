@@ -145,6 +145,8 @@ Both sides.
 
 - Recipes and scripts read `$NCPU`, `$MEM` and `$MEM_GB` on every scheduler, so they never learn a scheduler's own names.
   - `NCPU` is the CPUs of one rank, not threads. `MEM` is the memory of one rank, in MB.
+  - Ranks with no node count share the memory of a node that the scheduler fills as it likes. The job divides it by the ranks of its fullest node.
+    - `mpiexec` passes one `MEM` to every rank, so it has to fit where the ranks are closest together.
   - `NNODE`, `NRANK` and `NRANK_PER_NODE` give the layout. Only a job script header exports them. A run, `exec` and `e` never set them. Only `CNT_NRANK` is read back, for the rank count.
 - Every job script exports the variables, written by one helper for all four schedulers.
   - Each is exported under its short name and as `CNT_<name>`. `OMP_NUM_THREADS` is not one of them.

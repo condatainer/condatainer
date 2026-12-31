@@ -2,6 +2,7 @@ package jobscript
 
 import (
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -300,5 +301,40 @@ func TestResourceEnvVars(t *testing.T) {
 			}
 
 		})
+	}
+}
+
+func TestGivenMemReplacesTheScripts(t *testing.T) {
+	perNode := &model.ResourceSpec{CpusPerRank: 2, MemPerNodeMB: 4096}
+	ranks := &model.ResourceSpec{Nodes: 1, RanksPerNode: 4, CpusPerRank: 2, MemPerNodeMB: 4096}
+	perCpu := &model.ResourceSpec{CpusPerRank: 2, MemPerCpuMB: 1024}
+	free := &model.ResourceSpec{Ranks: 10, CpusPerRank: 2, MemPerNodeMB: 4096}
+	for _, c := range []struct {
+		name  string
+		rs    *model.ResourceSpec
+		given string
+		nodes string
+		want  string
+	}{
+		{"for a node", perNode, "2048", "", "2048 2 2048 2"},
+		{"for a node of 4 ranks", ranks, "8192", "1", "2048 2 2048 2"},
+		{"for a CPU", perCpu, "2048", "", "4096 4 4096 4"},
+		{"none", perNode, "", "", "4096 4 4096 4"},
+		{"no number", perNode, "all", "", "4096 4 4096 4"},
+		{"shared on nodes that differ", free, "8192", "2 4(x2) 1", "2048 2 2048 2"},
+		{"shared, with the script's memory", free, "", "2 2", "2048 2 2048 2"},
+		{"shared on nodes that are not known", free, "", "", "409 0 409 0"},
+	} {
+		var script strings.Builder
+		script.WriteString("set -u\n")
+		writeResourceExports(&script, c.rs, "GIVEN")
+		writeGivenMem(&script, c.rs, "GIVEN", "$NODES")
+		script.WriteString("echo $MEM $MEM_GB $CNT_MEM $CNT_MEM_GB\n")
+		cmd := exec.Command("bash", "-c", script.String())
+		cmd.Env = append(os.Environ(), "GIVEN="+c.given, "NODES="+c.nodes)
+		out, err := cmd.CombinedOutput()
+		if got := strings.TrimSpace(string(out)); err != nil || got != c.want {
+			t.Errorf("%s: %q, %v, want %q", c.name, got, err, c.want)
+		}
 	}
 }

@@ -15,6 +15,13 @@
 
 - `SLURM_CPUS_PER_TASK` is per rank.
 - Memory is read per CPU before per node. A job with `--mem-per-cpu` can also carry a `SLURM_MEM_PER_NODE` that is not CPUs times per-CPU memory.
+- `MEM` in a job is what Slurm gave it, since `SBATCH_MEM_PER_NODE` in the user's shell wins over the script's `--mem`.
+  - Only the variable of the form the script asks with is read. In a job submitted from another job, the other one can be the outer job's.
+  - `SBATCH_MEM_PER_CPU` does not change a script with `--mem`, nor `SBATCH_MEM_PER_NODE` one with `--mem-per-cpu`.
+  - With `scheduler.slurm.emit_mem` off the script asks for no memory, so no variable is sure to be this job's, and `MEM` is the script's.
+  - `SBATCH_MEM_PER_NODE=0` gives the whole node. 24.11 then sets no variable, and `MEM` is the script's.
+  - Measured on 20.11 and 24.11.
+- `SLURM_TASKS_PER_NODE` lists the ranks of each node, such as `8,4` or `2(x3)`. Measured on 23.11 with four nodes.
 - A job reports memory only when the user asked for it with `--mem` or `--mem-per-cpu`.
 
 ## Cluster limits

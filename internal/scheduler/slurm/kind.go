@@ -34,7 +34,7 @@ var Kind = &model.Kind{
 	},
 	Dependencies: []string{model.DependencyAfterOK, model.DependencyAfterNotOK, model.DependencyAfterAny},
 	Script: model.ScriptParts{
-		Ext: ".sbatch", Directives: slurmDirectives,
+		Ext: ".sbatch", Directives: slurmDirectives, MemVar: slurmMemVar, NodeRanks: slurmNodeRanks,
 		JobID: "$SLURM_JOB_ID", ArrayJobID: "$SLURM_ARRAY_JOB_ID", ArrayIndex: "$SLURM_ARRAY_TASK_ID",
 	},
 }
@@ -43,6 +43,24 @@ var emitMem = settings.Bool("scheduler.slurm.emit_mem",
 
 	settings.Default(true), settings.Order(10),
 	settings.Help("Write --mem or --mem-per-cpu in generated Slurm scripts. Turn off where memory is not a scheduled resource."))
+
+// slurmMemVar is the variable with the memory of a job that asked for rs, which SBATCH_MEM_PER_NODE or SBATCH_MEM_PER_CPU of the submitting shell can change.
+//   - It has the form of the request. A job submitted in another job can also have the other one, with the memory of the outer job.
+//   - A script written without its memory has none that is sure to be its own.
+func slurmMemVar(rs *model.ResourceSpec) string {
+	switch {
+	case !emitMem.Get():
+		return ""
+	case rs.CpuShareMB() > 0:
+		return "SLURM_MEM_PER_CPU"
+	case rs.GetMemPerNodeMB() > 0:
+		return "SLURM_MEM_PER_NODE"
+	}
+	return ""
+}
+
+// slurmNodeRanks lists the ranks on each node, from a value such as "8(x2),4".
+func slurmNodeRanks(*model.ResourceSpec, model.Host) string { return "${SLURM_TASKS_PER_NODE//,/ }" }
 
 // slurmJobResources reads allocated resources from SLURM environment variables.
 //   - Fields with value 0 were not exposed by SLURM.

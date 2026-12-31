@@ -358,3 +358,26 @@ func TestExportsTakeTheGpusFromTheJobsScheduler(t *testing.T) {
 		t.Errorf("resourcesFromExports = %+v", res)
 	}
 }
+
+// Only a scheduler that gives memory to a node leaves its ranks to share it.
+func TestRanksShareMemOnlyWithNoNodeCount(t *testing.T) {
+	free := &model.ResourceSpec{Ranks: 4, CpusPerRank: 1, MemPerNodeMB: 800}
+	for _, c := range []struct {
+		kind model.SchedulerType
+		rs   *model.ResourceSpec
+		want bool
+	}{
+		{model.SchedulerSLURM, free, true},
+		{model.SchedulerLSF, free, true},
+		{model.SchedulerPBS, free, false}, // each rank is a chunk with its own memory
+		{model.SchedulerSLURM, &model.ResourceSpec{Nodes: 1, Ranks: 4, MemPerNodeMB: 800}, false},
+		{model.SchedulerSLURM, &model.ResourceSpec{Ranks: 4, MemPerCpuMB: 800}, false},
+		{model.SchedulerSLURM, &model.ResourceSpec{Ranks: 1, MemPerNodeMB: 800}, false},
+	} {
+		SetActiveScheduler(KindOf(c.kind).Open("/bin/true"))
+		t.Cleanup(ClearActiveScheduler)
+		if got := RanksShareMem(c.rs); got != c.want {
+			t.Errorf("%s, %+v: %v, want %v", c.kind, *c.rs, got, c.want)
+		}
+	}
+}

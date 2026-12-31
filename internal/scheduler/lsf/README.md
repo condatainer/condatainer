@@ -16,6 +16,7 @@
 
 ## Memory
 
+- `LSB_MCPU_HOSTS` lists the ranks of each host, such as `n1 8 n2 4`. A rank with `affinity[core(2)]` counts once. Measured on 10.1 with four hosts.
 - `rusage[mem=X]` is a reservation, and it is the memory source when parsing.
 - A plain X is for each host by default, and for each task where `lsb.params` has `RESOURCE_RESERVE_PER_TASK=Y`. Measured on 10.1.0.15.
   - The site is asked with `bparams -a`, for reading a script and for writing one.

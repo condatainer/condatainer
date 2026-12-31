@@ -82,6 +82,8 @@ type ScriptParts struct {
 	Directives func(*JobSpec, Host) ([]string, error)   // its directives without the prefix, nil when a script holds none
 	SubmitFile func(job *JobSpec, script string) []byte // the .sub file that is submitted in place of the script, nil for none
 	Exports    func(*ResourceSpec) *ResourceSpec        // the resources the script exports, nil for the job's own
+	MemVar     func(*ResourceSpec) string               // the job's variable with the MB it was given, for each CPU or each node as the request is, "" when none is reliable
+	NodeRanks  func(*ResourceSpec, Host) string         // shell words with the ranks on each node of the job, for ranks that share the memory of a node. "" when the memory is for each rank
 	SetWorkDir bool                                     // the script changes into the working directory, since no directive does
 
 	JobID      string // the ID a job's log shows

@@ -71,6 +71,16 @@ func resourcesFromExports() *model.ResourceSpec {
 	return res
 }
 
+// RanksShareMem reports whether a job that asks for rs has ranks that share a node's memory, so the memory of one is known only when the job starts.
+func RanksShareMem(rs *model.ResourceSpec) bool {
+	s := ActiveScheduler()
+	if s == nil || !rs.SharesNodeMem() {
+		return false
+	}
+	k := s.Kind()
+	return k.Script.NodeRanks != nil && k.Script.NodeRanks(rs, hostFor(k)) != ""
+}
+
 // InMultiRankJob reports whether this process runs in a job whose script exports a CNT_NRANK above one.
 //   - A job started without CondaTainer exports none, and counts as one rank.
 func InMultiRankJob() bool {

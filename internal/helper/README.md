@@ -191,6 +191,19 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 - A run's walltime counts from its `start` event. A job can wait in the queue longer than its walltime, so a pending run never expires by time.
   - It is closed when the scheduler no longer has its job. The scheduler is asked once the run is older than its walltime, or by the dashboard while it is open.
 
+## A job that runs again
+
+- A scheduler can requeue a helper's job, which then runs the helper once more on another node and port.
+- A `start` event begins a new run, so only the events after the last one count. LSF does not report how often a job started.
+- A `done` event with `stopped` says that a signal ended the run. The job may run again, and only the scheduler knows.
+  - In the queue: the run is pending. Still on a node: it is ending, and is asked about again. Over: it is done.
+  - With no answer the run stays as it is. With no scheduler to ask it is closed.
+  - A headless run never writes it, since nothing starts it again.
+- A run past its walltime is asked about as well, since its job may be back in the queue.
+- A run that was closed is active again when its job starts later. The events of closed runs are read only when written to after the end.
+- `last_start` in the record of a pending run marks the events of the run before, which must not be applied again.
+  - It is compared with the start event's own time, so the clock of the login node does not matter.
+
 ## State files
 
 - The compute node appends `start`, `ready`, `done` and message events to one `events` file, and the job's output goes to `job.log`. The login node reads them.

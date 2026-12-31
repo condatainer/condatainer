@@ -24,8 +24,10 @@ type Kind struct {
 	JobIDExpr    string                          // shell text that expands to the job ID in a job
 	NodeNameExpr string                          // shell text that expands to the name of the job's node, or to nothing
 
-	MultiRank      bool // a job can have more than one rank
-	LogsIntoFolder bool // a log path that is a folder gets a file of the scheduler's own
+	MultiRank         bool     // a job can have more than one rank
+	LogsIntoFolder    bool     // a log path that is a folder gets a file of the scheduler's own
+	StopSignals       []string // the signals that ask a job to stop, as trap names them
+	ReadScriptAtStart bool     // each run of a job reads the script file, so a job that may run again needs it
 
 	Read         func(path string, lines []string, h Host) (*ScriptSpecs, error) // reads the directives of a script
 	ReadExt      string                                                          // the only file extension Read reads, "" for every script
@@ -81,6 +83,7 @@ func (k *Kind) CheckDependencies(deps []Dependency) error {
 type ScriptParts struct {
 	Ext        string                                   // the extension of the script
 	Directives func(*JobSpec, Host) ([]string, error)   // its directives without the prefix, nil when a script holds none
+	Begin      func(*JobSpec) string                    // shell lines the script starts with, nil for none
 	SubmitFile func(job *JobSpec, script string) []byte // the .sub file that is submitted in place of the script, nil for none
 	Exports    func(*ResourceSpec) *ResourceSpec        // the resources the script exports, nil for the job's own
 	MemVar     func(*ResourceSpec) string               // the job's variable with the MB it was given, for each CPU or each node as the request is, "" when none is reliable

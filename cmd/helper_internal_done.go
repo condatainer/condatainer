@@ -24,6 +24,7 @@ var serverDoneCmd = &cobra.Command{
 		return helper.AppendEvent(id, helper.StateEvent{
 			Type:     "done",
 			ExitCode: &serverDoneExitCode,
+			Stopped:  serverDoneStopped,
 		})
 	},
 }
@@ -31,9 +32,11 @@ var serverDoneCmd = &cobra.Command{
 var (
 	serverDoneID       string
 	serverDoneExitCode int
+	serverDoneStopped  bool
 )
 
 func init() {
 	serverDoneCmd.Flags().StringVar(&serverDoneID, "id", "", "Helper run ID (defaults to $CNT_HELPER_ID)")
 	serverDoneCmd.Flags().IntVar(&serverDoneExitCode, "exit-code", 0, "Process exit code")
+	serverDoneCmd.Flags().BoolVar(&serverDoneStopped, "stopped", false, "A signal ended the job, which may run again")
 }

@@ -110,7 +110,7 @@ func TestLsfQueryFailureReportsTheToolsMessage(t *testing.T) {
 func TestLsfJobState(t *testing.T) {
 	for stat, want := range map[string]model.JobState{
 		"PEND": model.JobPending, "PSUSP": model.JobHeld, "RUN": model.JobRunning, "USUSP": model.JobSuspended, "SSUSP": model.JobSuspended, "UNKWN": model.JobRunning,
-		"DONE": model.JobSuccess, "EXIT": model.JobFailed, "OTHER": model.JobUnknown,
+		"DONE": model.JobSuccess, "EXIT": model.JobFailed, "ZOMBI": model.JobRunning, "OTHER": model.JobUnknown,
 	} {
 		if got := lsfJobState("JOBID USER STAT QUEUE\n12 me " + stat + " normal\n"); got != want {
 			t.Errorf("lsfJobState(%s) = %v, want %v", stat, got, want)
@@ -129,6 +129,26 @@ func TestLsfArrayStateReadsEveryTask(t *testing.T) {
 		if got := lsfJobState(head + rows); got != want {
 			t.Errorf("%q = %v, want %v", rows, got, want)
 		}
+	}
+}
+
+// bjobs says EXIT for a job between two runs and for a cancelled one. Only the reason tells them from a failure.
+func TestLsfExitReasonDecidesTheState(t *testing.T) {
+	for reason, want := range map[string]model.JobState{
+		"TERM_REQUEUE_OWNER: job killed and requeued by owner": model.JobPending,
+		"TERM_OWNER: job killed by owner":                      model.JobCancelled,
+		"-":                                                    model.JobFailed,
+	} {
+		bjobs := schedulertest.FakeTool(t, `case "$*" in *exit_reason*) echo "12 me EXIT `+reason+`";; *) echo "12 me EXIT normal";; esac`)
+		id := schedulertest.JobIDs(t, Kind, "12")
+		if got, err := (&lsfClient{bjobsBin: bjobs}).States(context.Background(), id); err != nil || got[id[0]] != want {
+			t.Errorf("%s: %v, %v; want %v", reason, got, err, want)
+		}
+	}
+	old := schedulertest.FakeTool(t, `case "$*" in *exit_reason*) echo "bad option" >&2; exit 255;; *) echo "12 me EXIT normal";; esac`)
+	id := schedulertest.JobIDs(t, Kind, "12")
+	if got, err := (&lsfClient{bjobsBin: old}).States(context.Background(), id); err != nil || got[id[0]] != model.JobFailed {
+		t.Errorf("a bjobs without exit_reason: %v, %v; want failed", got, err)
 	}
 }
 

@@ -146,6 +146,12 @@ The dashboard HTTP server and the reverse proxy to helper services.
 - `X-Total-Count` is the number of finished runs that match. The page uses it to tell whether more remain.
 - How many runs the disk keeps is `helper.history_limit`. Paging only changes how many are sent at once.
 
+## Helper jobs that run again
+
+- The tunnel closes as soon as a run is stopped, and a new `ready` opens one to the new node.
+- An answer that the job is waiting counts only when it was asked for 30 seconds after the start. A scheduler can answer from an older record.
+- Ended runs are checked every 30 seconds for a later start, since each check reads the disk.
+
 ## Job messages
 
 - The detail panel gets a run's messages from one stream: a replay of the events file, then live messages.

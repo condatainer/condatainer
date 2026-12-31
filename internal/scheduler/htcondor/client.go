@@ -250,13 +250,13 @@ func (h *htcondorClient) getConfigValue(ctx context.Context, param string) (stri
 	return strings.TrimSpace(string(output)), nil
 }
 
-// States asks condor_q for the JobStatus attribute of each job. A failed condor_q is an error.
+// States asks condor_q for the status of each job, and why it is held. A failed condor_q is an error.
 func (h *htcondorClient) States(ctx context.Context, ids []model.JobID) (map[model.JobID]model.JobState, error) {
 	if h.condorQBin == "" {
 		return nil, model.NewClusterError("HTCondor", "job status", fmt.Errorf("condor_q not found"))
 	}
 	return command.StatesEach(ids, func(id string) (model.JobState, error) {
-		out, err := command.Run(ctx, "HTCondor", "job-status", h.condorQBin, id, "-af", "JobStatus")
+		out, err := command.Run(ctx, "HTCondor", "job-status", h.condorQBin, id, "-af", "JobStatus", "HoldReasonCode")
 		if err != nil {
 			return model.JobUnknown, model.NewClusterError("HTCondor", "job status", command.WithOutput(err, out))
 		}
@@ -264,21 +264,29 @@ func (h *htcondorClient) States(ctx context.Context, ids []model.JobID) (map[mod
 	})
 }
 
-// htcondorJobState reads the JobStatus lines that condor_q -af JobStatus prints, one per proc.
+// htcondorHoldExec is the hold reason of a job whose script could not be run. It would fail again if released.
+const htcondorHoldExec = "6"
+
+// htcondorJobState reads the lines that condor_q -af JobStatus HoldReasonCode prints, one per proc.
 //   - 1 is idle, 2 running, 3 removed, 4 completed, 5 held, 6 transferring output and 7 suspended.
 //   - A cluster of several procs has the state of an array.
 //   - condor_q prints no line for a job that has left the queue.
 func htcondorJobState(out string) model.JobState {
 	var procs model.ArrayTasks
 	for _, line := range strings.Split(out, "\n") {
-		var state model.JobState
-		switch strings.TrimSpace(line) {
-		case "":
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
 			continue
+		}
+		var state model.JobState
+		switch fields[0] {
 		case "1":
 			state = model.JobPending
 		case "5":
 			state = model.JobHeld
+			if len(fields) > 1 && fields[1] == htcondorHoldExec {
+				state = model.JobFailed
+			}
 		case "2", "6":
 			state = model.JobRunning
 		case "7":

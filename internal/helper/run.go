@@ -408,6 +408,11 @@ func buildHelperCommandBody(exe, id, name, cwd, stateDir string, walltime time.D
 	// scheduler uses the shell variable so it works for both the scheduler-assigned dir
 	// and the /tmp fallback (scheduler-assigned dirs being wiped twice is harmless).
 	cleanupTrap := `"$_cnt_bin" _helper done --exit-code 130`
+	signals := "TERM INT"
+	if sched != nil {
+		cleanupTrap += " --stopped"
+		signals = strings.Join(sched.Kind().StopSignals, " ")
+	}
 	if sched == nil {
 		parentDir := config.GetTmpDir()
 		jobTmpDir := filepath.Join(parentDir, id)
@@ -417,7 +422,7 @@ func buildHelperCommandBody(exe, id, name, cwd, stateDir string, walltime time.D
 	} else {
 		cleanupTrap += `; rm -rf "$CNT_HELPER_TMPDIR"`
 	}
-	fmt.Fprintf(&sb, "trap '%s; exit 130' TERM INT\n", cleanupTrap)
+	fmt.Fprintf(&sb, "trap '%s; exit 130' %s\n", cleanupTrap, signals)
 
 	// Headless walltime watchdog: background subshell that ignores TERM/INT so it
 	// survives the group SIGTERM it sends, then SIGKILLs after a 2-minute grace period.
@@ -453,7 +458,7 @@ func buildHelperCommandBody(exe, id, name, cwd, stateDir string, walltime time.D
 	// command has a pid is forwarded right after it starts.
 	fmt.Fprintln(&sb, `_cnt_child=`)
 	fmt.Fprintln(&sb, `_cnt_stopped=0`)
-	fmt.Fprintln(&sb, `trap '_cnt_stopped=1; [ -n "$_cnt_child" ] && kill -TERM $_cnt_child 2>/dev/null' TERM INT`)
+	fmt.Fprintln(&sb, `trap '_cnt_stopped=1; [ -n "$_cnt_child" ] && kill -TERM $_cnt_child 2>/dev/null' `+signals)
 	fmt.Fprintln(&sb, `_cnt_run() {`)
 	fmt.Fprintln(&sb, `  [ $_cnt_stopped = 1 ] && return 130`)
 	fmt.Fprintln(&sb, `  "$@" &`)
@@ -489,11 +494,16 @@ func buildHelperCommandBody(exe, id, name, cwd, stateDir string, walltime time.D
 	fmt.Fprintln(&sb)
 
 	// Disarm the trap, kill the watchdog, then record done with the exit code.
-	fmt.Fprintln(&sb, `trap - TERM INT`)
+	fmt.Fprintln(&sb, `trap - `+signals)
 	if sched == nil {
 		fmt.Fprintln(&sb, `kill -KILL -$_cnt_watchdog_pid 2>/dev/null`)
 	}
-	fmt.Fprintln(&sb, `"$_cnt_bin" _helper done --exit-code $_cnt_exit`)
+	stopped := ""
+	if sched != nil { // only a scheduler runs a stopped job again
+		fmt.Fprintln(&sb, `_cnt_how=; [ $_cnt_stopped = 1 ] && _cnt_how=--stopped`)
+		stopped = " $_cnt_how"
+	}
+	fmt.Fprintln(&sb, `"$_cnt_bin" _helper done --exit-code $_cnt_exit`+stopped)
 	if sched == nil {
 		parentDir := config.GetTmpDir()
 		jobTmpDir := filepath.Join(parentDir, id)

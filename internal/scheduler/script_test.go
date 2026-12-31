@@ -196,6 +196,92 @@ func TestJobScriptPassesAStopOn(t *testing.T) {
 	}
 }
 
+// Where each run reads the script, a stopped run leaves it for the next one. A run that ends by itself removes it.
+func TestAStoppedRunKeepsAScriptThatIsReadAtStart(t *testing.T) {
+	for kind, signals := range map[model.SchedulerType][]syscall.Signal{
+		model.SchedulerHTCondor: {0, syscall.SIGTERM}, model.SchedulerSLURM: {0, syscall.SIGTERM}, model.SchedulerLSF: {syscall.SIGUSR2},
+	} {
+		for _, sig := range signals {
+			dir := t.TempDir()
+			command := "true"
+			if sig != 0 {
+				command = `bash -c ': > "$0/started"; exec sleep 30' ` + dir
+			}
+			script, err := writeScript(kind, &model.JobSpec{Name: "job", Command: command, Specs: &model.ScriptSpecs{}}, dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			script = strings.TrimSuffix(script, ".sub")
+			if kind == model.SchedulerHTCondor {
+				script += ".sh"
+			}
+			out := &strings.Builder{}
+			job := exec.Command("bash", script)
+			job.Stdout, job.Stderr = out, out
+			if err := job.Start(); err != nil {
+				t.Fatal(err)
+			}
+			if sig != 0 {
+				for i := 0; i < 250; i++ {
+					if _, err := os.Stat(filepath.Join(dir, "started")); err == nil {
+						break
+					}
+					time.Sleep(20 * time.Millisecond)
+				}
+				_ = job.Process.Signal(sig)
+			}
+			_ = job.Wait()
+			if !strings.Contains(out.String(), "Exit Code:") {
+				t.Errorf("%s, signal %d: the log has no footer:\n%s", kind, sig, out)
+			}
+			_, err = os.Stat(script)
+			if kept, want := err == nil, kind == model.SchedulerHTCondor && sig != 0; kept != want {
+				t.Errorf("%s, signal %d: script kept = %v, want %v", kind, sig, kept, want)
+			}
+		}
+	}
+}
+
+// A Slurm job adds to its log when it runs again, and starts it empty on the first run. A script's own open mode decides alone.
+func TestSlurmKeepsTheLogOfTheFirstRun(t *testing.T) {
+	for _, own := range []string{"", "--open-mode=truncate"} {
+		dir := t.TempDir()
+		specs := &model.ScriptSpecs{}
+		if own != "" {
+			specs.RemainingFlags = []string{own}
+		}
+		script, err := writeScript(model.SchedulerSLURM, &model.JobSpec{Name: "job", Command: "true", Specs: specs, KeepScript: true}, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text, _ := os.ReadFile(script)
+		if got := strings.Contains(string(text), "--open-mode=append"); got != (own == "") {
+			t.Errorf("own mode %q: append written = %v", own, got)
+		}
+		if own != "" {
+			continue
+		}
+		log := filepath.Join(dir, "log")
+		if err := os.WriteFile(log, []byte("old job\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for run, env := range []string{"SLURM_RESTART_COUNT=", "SLURM_RESTART_COUNT=1"} {
+			f, err := os.OpenFile(log, os.O_APPEND|os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			job := exec.Command("bash", script)
+			job.Env, job.Stdout, job.Stderr = append(os.Environ(), env), f, f
+			_ = job.Run()
+			f.Close()
+			data, _ := os.ReadFile(log)
+			if n := strings.Count(string(data), "Exit Code:"); n != run+1 || strings.Contains(string(data), "old job") {
+				t.Errorf("run %d: the log holds %d runs:\n%s", run+1, n, data)
+			}
+		}
+	}
+}
+
 func TestJobScriptCommandReadsItsHereDocument(t *testing.T) {
 	job, out := startJobScript(t, "bash -c 'read -r a; echo \"got $a\"; exit 4' << 'EOF_IN'\nit's $HOME\nEOF_IN")
 	_ = job.Wait()

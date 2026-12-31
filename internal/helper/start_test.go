@@ -144,12 +144,12 @@ func TestAQueuedRunOutlivesItsWalltime(t *testing.T) {
 	if !alive("queued") {
 		t.Error("a job that started a minute ago was closed")
 	}
+	scheduler.SetActiveScheduler(cancelScheduler{state: model.JobNotFound})
 	add("expired")
 	started("expired", 2*time.Hour)
 	if alive("expired") {
 		t.Error("a job past its walltime is still listed")
 	}
-	scheduler.SetActiveScheduler(cancelScheduler{state: model.JobNotFound})
 	add("cancelled")
 	if alive("cancelled") {
 		t.Error("a queued job the scheduler no longer has is still listed")

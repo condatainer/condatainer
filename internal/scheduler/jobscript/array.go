@@ -32,9 +32,9 @@ func writeArrayBlock(w io.Writer, taskIDVar, inputFile, logDir, jobName string,
 
 	logBase := utils.ShellWord(logDir+"/"+jobName) + "\"_${_PADDED_IDX}_${_ARRAY_TAG}\""
 	if separateOutput {
-		fmt.Fprintf(w, "exec > %s.out 2> %s.err\n", logBase, logBase)
+		fmt.Fprintf(w, "exec >> %s.out 2>> %s.err\n", logBase, logBase)
 	} else {
-		fmt.Fprintf(w, "exec &> %s.log\n", logBase)
+		fmt.Fprintf(w, "exec &>> %s.log\n", logBase)
 	}
 	fmt.Fprintln(w)
 }

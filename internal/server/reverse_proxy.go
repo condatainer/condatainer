@@ -435,6 +435,13 @@ func (r *proxyRegistry) End(id string) {
 	r.Close(id)
 }
 
+// Restart lets Open serve a helper that ended and runs again.
+func (r *proxyRegistry) Restart(id string) {
+	r.mu.Lock()
+	delete(r.ended, id)
+	r.mu.Unlock()
+}
+
 // CloseAll closes every open proxy, so a shutting-down server leaves no tunnel behind.
 func (r *proxyRegistry) CloseAll() {
 	r.mu.RLock()

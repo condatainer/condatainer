@@ -11,6 +11,14 @@
   - Measured on 23.11 with four nodes: 5 ranks with one GPU each were placed as 2, 2 and 1.
 - Several GPU types in one request leave the script unparsed, since a job has one GPU type.
 
+## A job that runs again
+
+- Slurm empties the log of a job that it requeues, so a job is submitted with `--open-mode=append`.
+  - The script empties the log on the first run, since a build uses one log name every time. `SLURM_RESTART_COUNT` is unset then.
+  - A script's own `--open-mode` stays, and its log is then not emptied.
+  - Measured on 23.11.4 with `scontrol requeue`, for a job and for the tasks of an array.
+- A requeued job is `PENDING` for about two minutes, the site's delay before it may start again.
+
 ## Job variables
 
 - `SLURM_CPUS_PER_TASK` is per rank.

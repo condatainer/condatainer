@@ -47,6 +47,15 @@ submit --> PENDING ------> RUNNING <--> SUSPENDED
 - SLURM sends SIGTERM to the job script alone, and kills the rest of the job as soon as the script ends.
   - So the script passes the signal on and waits. `condatainer` can then unmount a writable image and remove its workspace.
   - A helper's job has a trap of its own, since it also records how the run ended.
+- A scheduler names its stop signals in its `Kind`. The command always gets TERM, the one signal that every command takes as a stop.
+
+## A job that runs again
+
+- A scheduler can put a job back in the queue under the same ID, so the end of a run is not the end of its job.
+- A job between two runs is pending, never failed. A failed job frees its build lock, and another build would start beside it.
+- The log keeps every run, where the scheduler allows it. The first run is the one that says why the job stopped.
+  - The tasks of an array add to their logs, whose names are used once.
+- No generated script says whether its job may run again. That is the site's choice, or the script's own directive.
 
 ## Resource priority
 

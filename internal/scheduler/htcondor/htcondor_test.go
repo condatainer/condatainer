@@ -1062,20 +1062,21 @@ func TestHTCondorJobIDs(t *testing.T) {
 
 func TestHTCondorJobState(t *testing.T) {
 	for out, want := range map[string]model.JobState{
-		"":          model.JobNotFound,
-		"1\n":       model.JobPending,
-		"5\n":       model.JobHeld,
-		"2\n":       model.JobRunning,
-		"6\n":       model.JobRunning,
-		"7\n":       model.JobSuspended,
-		"5\n1\n":    model.JobPending,
-		"3\n":       model.JobCancelled,
-		"4\n":       model.JobSuccess,
-		"4\n1\n":    model.JobPending,
-		"1\n2\n4\n": model.JobRunning,
-		"3\n4\n":    model.JobCancelled,
-		"\n4\n\n":   model.JobSuccess,
-		"9\n":       model.JobUnknown,
+		"":              model.JobNotFound,
+		"1\n":           model.JobPending,
+		"5 1\n":         model.JobHeld,
+		"5 6\n":         model.JobFailed, // its script could not be run
+		"2 undefined\n": model.JobRunning,
+		"6\n":           model.JobRunning,
+		"7\n":           model.JobSuspended,
+		"5\n1\n":        model.JobPending,
+		"3\n":           model.JobCancelled,
+		"4\n":           model.JobSuccess,
+		"4\n1\n":        model.JobPending,
+		"1\n2\n4\n":     model.JobRunning,
+		"3\n4\n":        model.JobCancelled,
+		"\n4\n\n":       model.JobSuccess,
+		"9\n":           model.JobUnknown,
 	} {
 		if got := htcondorJobState(out); got != want {
 			t.Errorf("htcondorJobState(%q) = %v, want %v", out, got, want)

@@ -22,6 +22,7 @@ var Kind = &model.Kind{
 	NodeNameExpr: "${LSB_HOSTS%% *}",
 
 	MultiRank: true, LogsIntoFolder: true,
+	StopSignals: []string{"TERM", "INT", "USR2"}, // USR2 says the time limit is reached
 
 	Read:   parseLsf,
 	Prefix: "#BSUB",

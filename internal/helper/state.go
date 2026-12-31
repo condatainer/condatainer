@@ -66,8 +66,9 @@ type HelperRun struct {
 	URLMode      string            `json:"url_mode,omitempty"`    // how the link reaches the app, fixed at submission: "subdomain"|"strip"|"base"; empty is "subdomain"
 	StartedAt    time.Time         `json:"started_at"`            // when the job started; until then, when it was submitted
 	EndedAt      *time.Time        `json:"ended_at,omitempty"`
-	Status       string            `json:"status"`          // "pending"|"starting"|"running"|"done"|"failed"
-	Usage        *UsageStats       `json:"usage,omitempty"` // what the run used, from the "usage" event
+	LastStart    *time.Time        `json:"last_start,omitempty"` // when the last run of a job that waits to run again started
+	Status       string            `json:"status"`               // "pending"|"starting"|"running"|"done"|"failed"
+	Usage        *UsageStats       `json:"usage,omitempty"`      // what the run used, from the "usage" event
 }
 
 // UsageStats is what a helper run used, measured by its own process.
@@ -169,6 +170,7 @@ type StateEvent struct {
 
 	// "done" fields — pointer so exit_code:0 is preserved in JSON (not omitted by omitempty)
 	ExitCode *int `json:"exit_code,omitempty"`
+	Stopped  bool `json:"stopped,omitempty"` // a signal ended a scheduler's job, which may run again
 
 	// "usage" field, written before "done"
 	Usage *UsageStats `json:"usage,omitempty"`
@@ -185,18 +187,57 @@ type StartState struct {
 	Timestamp time.Time `json:"ts"`
 }
 
-// ApplyStart records the node the job started on and moves a pending run to starting.
-// Its walltime counts from the start event, not from the submission.
+// ApplyStart records the node the job started on and moves the run to starting. Its walltime counts from the start event.
+//   - A run that waits to run again ignores the start it had before.
+//   - One that is running or ended starts again only for a start after that. For any other it takes the node alone.
 func (r *HelperRun) ApplyStart(st *StartState) {
+	if r.LastStart != nil && !st.Timestamp.After(*r.LastStart) {
+		return
+	}
+	if !isActiveStatus(r.Status) || r.Status == "running" {
+		since := r.StartedAt
+		if r.EndedAt != nil {
+			since = *r.EndedAt
+		}
+		if !st.Timestamp.After(since) {
+			if st.Node != "" {
+				r.Node = st.Node
+			}
+			return
+		}
+		r.clearService()
+	}
 	if st.Node != "" {
 		r.Node = st.Node
 	}
-	if r.Status != "pending" && r.Status != "starting" {
-		return
-	}
+	r.LastStart = nil
 	r.Status = "starting"
 	if !st.Timestamp.IsZero() {
 		r.StartedAt = st.Timestamp
+	}
+}
+
+// clearService drops what the last run of the job offered and how it ended.
+func (r *HelperRun) clearService() {
+	r.Node, r.Port, r.URLPath, r.ExternalURL = "", 0, "", ""
+	r.EndedAt, r.Usage = nil, nil
+}
+
+// ApplyRequeue moves a run whose job went back to the queue to pending, at now.
+func (r *HelperRun) ApplyRequeue(now time.Time) {
+	if r.LastStart == nil {
+		started := r.StartedAt
+		r.LastStart = &started
+	}
+	r.clearService()
+	r.Status, r.StartedAt = "pending", now
+}
+
+// ApplyRunning moves a pending run to starting when the scheduler says its job runs, before its start event is readable.
+// Its walltime counts from now until that event is read.
+func (r *HelperRun) ApplyRunning(now time.Time) {
+	if r.Status == "pending" {
+		r.Status, r.StartedAt = "starting", now
 	}
 }
 
@@ -210,7 +251,7 @@ func (r *HelperRun) ApplyReady(rs *ReadyState) {
 	if r.Status == "pending" {
 		r.StartedAt = rs.Timestamp
 	}
-	r.Status = "running"
+	r.Status, r.LastStart = "running", nil
 	if r.Node == "" {
 		r.Node = rs.Node
 	}
@@ -245,6 +286,7 @@ type ReadyState struct {
 type DoneState struct {
 	ExitCode int       `json:"exit_code"`
 	Ts       time.Time `json:"ts"`
+	Stopped  bool      `json:"stopped"` // the job may run again, which only the scheduler knows
 }
 
 // MessageLine is derived from a "msg" StateEvent.
@@ -346,9 +388,20 @@ func ReadEventsFrom(id string, offset int64) ([]StateEvent, int64, error) {
 	return events, pos, nil
 }
 
-// ReadReadyEvent returns the first "ready" event for the given helper, or nil if none yet.
-func ReadReadyEvent(id string) (*ReadyState, error) {
+// readRun returns the events of the job's last run: all from its last "start" on, or every event when there is none.
+func readRun(id string) ([]StateEvent, error) {
 	events, _, err := ReadEventsFrom(id, 0)
+	for i := len(events) - 1; i >= 0; i-- {
+		if events[i].Type == "start" {
+			return events[i:], err
+		}
+	}
+	return events, err
+}
+
+// ReadReadyEvent returns the first "ready" event of the last run of the given helper, or nil if none yet.
+func ReadReadyEvent(id string) (*ReadyState, error) {
+	events, err := readRun(id)
 	if err != nil {
 		return nil, err
 	}
@@ -368,9 +421,9 @@ func ReadReadyEvent(id string) (*ReadyState, error) {
 	return nil, nil
 }
 
-// ReadUsageEvent returns the "usage" event of the given helper, or nil if there is none.
+// ReadUsageEvent returns the "usage" event of the last run of the given helper, or nil if there is none.
 func ReadUsageEvent(id string) (*UsageStats, error) {
-	events, _, err := ReadEventsFrom(id, 0)
+	events, err := readRun(id)
 	if err != nil {
 		return nil, err
 	}
@@ -382,22 +435,27 @@ func ReadUsageEvent(id string) (*UsageStats, error) {
 	return nil, nil
 }
 
-// ReadDoneEvent returns the first "done" event for the given helper, or nil if none yet.
+// ReadDoneEvent returns the first "done" event of the last run of the given helper, or nil if none yet.
 func ReadDoneEvent(id string) (*DoneState, error) {
-	events, _, err := ReadEventsFrom(id, 0)
+	events, err := readRun(id)
 	if err != nil {
 		return nil, err
 	}
 	for _, ev := range events {
 		if ev.Type == "done" {
-			exitCode := 0
-			if ev.ExitCode != nil {
-				exitCode = *ev.ExitCode
-			}
-			return &DoneState{ExitCode: exitCode, Ts: ev.Ts}, nil
+			return ev.done(), nil
 		}
 	}
 	return nil, nil
+}
+
+// done is the state of a "done" event.
+func (ev StateEvent) done() *DoneState {
+	d := &DoneState{Ts: ev.Ts, Stopped: ev.Stopped}
+	if ev.ExitCode != nil {
+		d.ExitCode = *ev.ExitCode
+	}
+	return d
 }
 
 // ReadMessages reads "msg" events from the events file starting at byte offset.
@@ -481,6 +539,7 @@ func UpdateHistoryStatus(id, status string, endedAt time.Time) error {
 	err := UpdateHistoryRun(id, func(r *HelperRun) {
 		r.Status = status
 		r.EndedAt = &endedAt
+		r.LastStart = nil
 		if used != nil {
 			r.Usage = used
 		}
@@ -748,7 +807,9 @@ const lostSlack = time.Minute
 
 // RunningHelpers returns the runs with an active status that are still alive, and closes the record of one that ended.
 //   - A run ended when it wrote a done event, when its walltime ran out, or when its headless lock is released.
+//   - A job that a signal stopped, or whose walltime ran out, may be in the queue again, so JobOver decides.
 //   - A queued run has no walltime yet. It ended only when the scheduler no longer has its job.
+//   - A run that is recorded as ended and started again since is active again.
 func RunningHelpers(name string) ([]*HelperRun, error) {
 	runs, err := LoadHistory()
 	if err != nil {
@@ -756,22 +817,27 @@ func RunningHelpers(name string) ([]*HelperRun, error) {
 	}
 	var alive []*HelperRun
 	for _, r := range runs {
-		if !isActiveStatus(r.Status) {
-			continue
-		}
 		if name != "" && r.Name != name {
 			continue
 		}
-		if r.Status == "pending" {
-			RecordStartReady(r)
+		if !isActiveStatus(r.Status) && !Reopen(r) {
+			continue
 		}
-		done, _ := ReadDoneEvent(r.ID)
+		RecordStartReady(r)
+		var done *DoneState
+		if r.LastStart == nil { // else its events are those of the run before
+			done, _ = ReadDoneEvent(r.ID)
+		}
 		if done != nil {
-			_ = UpdateHistoryStatus(r.ID, EndStatus(done.ExitCode), done.Ts)
+			if !done.Stopped || JobOver(context.Background(), r) {
+				_ = UpdateHistoryStatus(r.ID, EndStatus(done.ExitCode), done.Ts)
+				continue
+			}
+			alive = append(alive, r)
 			continue
 		}
 		// Walltime elapsed: treat as done even without a done event (e.g. SIGKILL).
-		if end := r.EstimatedEnd(); !end.IsZero() && time.Now().After(end) {
+		if end := r.EstimatedEnd(); !end.IsZero() && time.Now().After(end) && JobOver(context.Background(), r) {
 			_ = UpdateHistoryStatus(r.ID, "done", end)
 			continue
 		}
@@ -790,6 +856,50 @@ func RunningHelpers(name string) ([]*HelperRun, error) {
 		alive = append(alive, r)
 	}
 	return alive, nil
+}
+
+// Reopen makes an ended run of a scheduler's job active again when the job has started since, and reports whether it did.
+// The events are read only when something was written to them after the end.
+func Reopen(r *HelperRun) bool {
+	if r.Headless() || r.EndedAt == nil {
+		return false
+	}
+	if info, err := os.Stat(EventsFilePath(r.ID)); err != nil || !info.ModTime().After(r.EndedAt.Add(reopenSlack)) {
+		return false
+	}
+	st := PollOnce(r.ID, 0).Start
+	if st == nil {
+		return false
+	}
+	r.ApplyStart(st)
+	if !isActiveStatus(r.Status) {
+		return false
+	}
+	_ = UpdateHistoryRun(r.ID, func(run *HelperRun) { run.ApplyStart(st) })
+	return true
+}
+
+// reopenSlack is longer than a run takes to write its done event after the time in it.
+const reopenSlack = 5 * time.Second
+
+// JobOver asks the scheduler whether the job of a run that seems to have ended will not run again.
+//   - A run with no job, or whose scheduler this host does not have, is over.
+//   - A job back in the queue makes the run pending again.
+//   - A job still on a node is ending, and a scheduler that does not answer says nothing. The run stays as it is.
+func JobOver(ctx context.Context, r *HelperRun) bool {
+	sched := scheduler.JobScheduler(r.Runner)
+	if r.Headless() || sched == nil || r.JobID == "" {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	state, err := model.StateOf(ctx, sched, r.JobID)
+	if err == nil && state.Waiting() {
+		now := time.Now()
+		r.ApplyRequeue(now)
+		_ = UpdateHistoryRun(r.ID, func(run *HelperRun) { run.ApplyRequeue(now) })
+	}
+	return err == nil && state.Gone()
 }
 
 // leftQueue reports whether the scheduler no longer has the job of a queued run, such as one cancelled outside this program.

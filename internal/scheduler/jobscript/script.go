@@ -99,6 +99,9 @@ func jobScriptText(k *model.Kind, h model.Host, job *model.JobSpec, dir, name st
 		}
 	}
 	fmt.Fprintln(w)
+	if parts.Begin != nil {
+		io.WriteString(w, parts.Begin(job)) //nolint:errcheck
+	}
 
 	if parts.SetWorkDir && specs.Control.WorkDir != "" {
 		fmt.Fprintf(w, "cd %s || exit 1\n\n", utils.ShellQuote(specs.Control.WorkDir))
@@ -140,30 +143,35 @@ func jobScriptText(k *model.Kind, h model.Host, job *model.JobSpec, dir, name st
 	if job.HandlesStop {
 		fmt.Fprintf(w, "\n%s\n_EXIT_CODE=$?\n\n", job.Command)
 	} else {
-		fmt.Fprintf(w, "\n%s\n", stoppable(job.Command))
+		fmt.Fprintf(w, "\n%s\n", stoppable(job.Command, k.StopSignals))
 	}
 	writeJobFooter(w, jobID)
 
-	// A scheduler that takes a submit file reads the script when each task starts, so no task of an array may remove it.
-	readAtStart := parts.SubmitFile != nil
-	if !utils.DebugMode && !job.KeepScript && !(readAtStart && job.Array != nil) {
-		if readAtStart {
+	// Where each run reads the script, no task of an array may remove it, nor a run that was stopped and may run again.
+	if !utils.DebugMode && !job.KeepScript && !(k.ReadScriptAtStart && job.Array != nil) {
+		unless := ""
+		if k.ReadScriptAtStart {
 			fmt.Fprint(w, "\n# Self-dispose\n")
+			if !job.HandlesStop {
+				unless = "[ $_STOPPED = 1 ] || "
+			}
 		}
-		fmt.Fprintf(w, "rm -f %s\n", utils.ShellWords(files))
+		fmt.Fprintf(w, "%srm -f %s\n", unless, utils.ShellWords(files))
 	}
 	fmt.Fprintln(w, "exit $_EXIT_CODE")
 	return w.Bytes(), nil
 }
 
 // stoppable is the script lines that run a simple command, pass a stop on to it and set _EXIT_CODE once it has ended.
+//   - Any of signals is a stop. The command gets TERM for each, and _STOPPED is then 1.
 //   - A shell runs a trap only between commands, so the command runs in the background and the shell waits.
 //   - The subshell becomes the command, so _CHILD is the command itself. Its lines also hold a here-document.
 //   - A stop that lands before _CHILD is set is passed on right after.
 //   - wait returns early for a signal, so it is repeated until the command is gone.
-func stoppable(command string) string {
+func stoppable(command string, signals []string) string {
+	names := strings.Join(signals, " ")
 	return `_CHILD= _STOPPED=0
-trap '_STOPPED=1; [ -n "$_CHILD" ] && kill -TERM "$_CHILD" 2>/dev/null' TERM INT
+trap '_STOPPED=1; [ -n "$_CHILD" ] && kill -TERM "$_CHILD" 2>/dev/null' ` + names + `
 (
 exec ` + command + `
 ) <&0 &
@@ -174,7 +182,7 @@ while :; do
   _EXIT_CODE=$?
   kill -0 "$_CHILD" 2>/dev/null || break
 done
-trap - TERM INT
+trap - ` + names + `
 `
 }
 

@@ -23,6 +23,8 @@ var Kind = &model.Kind{
 	JobIDExpr:    jobAdExpr("ClusterId"),
 	NodeNameExpr: `$(sed -n 's/^Machine = "\(.*\)"/\1/p' "$_CONDOR_MACHINE_AD" 2>/dev/null)`,
 
+	StopSignals: []string{"TERM", "INT"}, ReadScriptAtStart: true,
+
 	Read:    parseHTCondor,
 	ReadExt: ".sub",
 	Script: model.ScriptParts{

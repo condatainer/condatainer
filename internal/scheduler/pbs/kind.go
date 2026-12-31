@@ -29,6 +29,7 @@ var Kind = &model.Kind{
 	NodeNameExpr: `$(head -n 1 "$PBS_NODEFILE" 2>/dev/null)`,
 
 	MultiRank: true, LogsIntoFolder: true,
+	StopSignals: []string{"TERM", "INT"},
 
 	Read:   parsePbs,
 	Prefix: "#PBS",

@@ -16,6 +16,9 @@
   - `allowed_execute_duration` holds a job instead. It would stay in the queue and keep its build lock.
   - HTCondor checks about once a minute, so a job can run that much longer.
 - The job script is read when the job starts, so a shared job file name would run another job's script.
+- So a run that was stopped leaves the script for the next one. HTCondor holds a job whose script is gone, and it never runs again.
+  - A run cannot tell an eviction from a cancel, so a job stopped with `condor_rm` leaves its script behind.
+- A job that runs again replaces its log. Measured on 26.0.3 with `condor_vacate_job`. The tasks of an array open their own logs and add to them.
 - A job has no account. Its `accounting_group` is a fairshare group, so it fills the partition and the account stays unset.
 - An array keeps its `.sh` and `.sub`, since every task reads the one script and none knows it is the last.
 - The limit of an array is `max_materialize`, the jobs of a cluster in the queue at once. It needs no setup by the site, as `concurrency_limits` would.
@@ -33,6 +36,7 @@
   - With the schedd stopped or not answering it exits 1, so no output with exit 0 is a job that is gone.
   - Between two tasks of an array with a limit it still prints a line, since the next task is in the queue before the last one leaves.
   - `condor_rm` exits 1 for a job that is gone, `Couldn't find/remove all jobs in cluster`, and with the schedd stopped, `Can't find address for schedd`. Only the text tells them apart.
+  - A job held with `HoldReasonCode` 6 is one whose script could not be run. It would stay in the queue and keep its build lock, so it reads as failed.
   - `condor_status` exits 1 with its own message when the collector is stopped.
   - `JobStatus` 5 is a held job. A job suspended with `condor_suspend` still shows 2, running, so it reads as running.
 

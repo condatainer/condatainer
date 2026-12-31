@@ -395,7 +395,15 @@ func (l *lsfClient) States(ctx context.Context, ids []model.JobID) (map[model.Jo
 		if err != nil {
 			return model.JobUnknown, model.NewClusterError("LSF", "job status", command.WithOutput(err, out))
 		}
-		return lsfJobState(string(out)), nil
+		if state := lsfJobState(string(out)); state != model.JobFailed {
+			return state, nil
+		}
+		// Only the reason tells a job that will run again, or a cancelled one, from a failure. A bjobs that cannot print it leaves the failure.
+		why, err := command.Run(ctx, "LSF", "job-status", l.bjobsBin, "-noheader", "-o", "jobid user stat exit_reason delimiter=' '", id)
+		if state := lsfJobState(string(why)); err == nil && state != model.JobUnknown {
+			return state, nil
+		}
+		return model.JobFailed, nil
 	})
 }
 
@@ -403,10 +411,15 @@ func (l *lsfClient) States(ctx context.Context, ids []model.JobID) (map[model.Jo
 var lsfJobStates = map[string]model.JobState{
 	"PEND": model.JobPending, "WAIT": model.JobPending, "PSUSP": model.JobHeld,
 	"RUN": model.JobRunning, "UNKWN": model.JobRunning, "SSUSP": model.JobSuspended, "USUSP": model.JobSuspended,
-	"DONE": model.JobSuccess, "EXIT": model.JobFailed, "ZOMBI": model.JobFailed,
+	"DONE": model.JobSuccess, "EXIT": model.JobFailed, "ZOMBI": model.JobRunning,
 }
 
-// lsfJobState reads the STAT column of the rows bjobs lists, one for each task of an array.
+// lsfExitStates maps the start of an exit reason to the state of an EXIT job that did not fail.
+var lsfExitStates = map[string]model.JobState{
+	"TERM_REQUEUE_": model.JobPending, "TERM_OWNER": model.JobCancelled,
+}
+
+// lsfJobState reads the STAT column of the rows bjobs lists, one for each task of an array, and an exit reason in the column after it.
 // A line that does not start with a job number is no row of its own.
 func lsfJobState(out string) model.JobState {
 	var tasks model.ArrayTasks
@@ -418,6 +431,13 @@ func lsfJobState(out string) model.JobState {
 		state, ok := lsfJobStates[fields[2]]
 		if !ok {
 			state = model.JobUnknown
+		}
+		if state == model.JobFailed && len(fields) > 3 {
+			for reason, other := range lsfExitStates {
+				if strings.HasPrefix(fields[3], reason) {
+					state = other
+				}
+			}
 		}
 		tasks.Add(model.JobInfo{State: state})
 	}

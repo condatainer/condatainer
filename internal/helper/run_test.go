@@ -21,6 +21,7 @@ import (
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/project/projecttest"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
+	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -281,6 +282,32 @@ func TestWrapperForwardsTermAndWaits(t *testing.T) {
 		t.Fatalf("done was recorded before the container exited:\n%s", got)
 	}
 }
+
+// Only a scheduler's job may run again, so only its done event says that a signal stopped it. Every stop signal of the scheduler is one.
+func TestHelperBodySaysASignalStoppedTheJob(t *testing.T) {
+	body := func(kind *model.Kind) string {
+		var sched model.Client
+		if kind != nil {
+			sched = kindOnly{kind: kind}
+		}
+		return buildHelperCommandBody("/opt/cnt/condatainer", "t-1", "t", "/w", "/w/state", time.Hour, nil, sched, "true", nil, false, "")
+	}
+	if strings.Contains(body(nil), "--stopped") {
+		t.Error("a run with no job says it may run again")
+	}
+	lsf := body(scheduler.KindOf(model.SchedulerLSF))
+	if strings.Count(lsf, "TERM INT USR2\n") != 3 || !strings.Contains(lsf, "done --exit-code 130 --stopped") {
+		t.Errorf("an LSF helper:\n%s", lsf)
+	}
+}
+
+// kindOnly is a scheduler of which only the Kind is asked.
+type kindOnly struct {
+	model.Client
+	kind *model.Kind
+}
+
+func (k kindOnly) Kind() *model.Kind { return k.kind }
 
 func TestHelperBodyRecordsTheNodeBeforeSettingUp(t *testing.T) {
 	body := buildHelperCommandBody("/opt/cnt/condatainer", "t-1", "t", "/w", "/w/state", time.Hour, nil, nil, "true", nil, false, "")

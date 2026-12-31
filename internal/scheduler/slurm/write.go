@@ -39,6 +39,9 @@ func slurmDirectives(job *model.JobSpec, _ model.Host) ([]string, error) {
 	if ctrl.Stderr != "" {
 		d.Add("--error=%s", directive.Quote(ctrl.AbsStderr()))
 	}
+	if slurmAppendsLog(job) {
+		d.Add("%s=append", slurmOpenModeFlag)
+	}
 	if (ctrl.EmailOnBegin || ctrl.EmailOnEnd || ctrl.EmailOnFail) && !directive.Has(specs.RemainingFlags, "--mail-type") {
 		var mailTypes []string
 		if ctrl.EmailOnBegin {
@@ -127,6 +130,24 @@ func slurmDirectives(job *model.JobSpec, _ model.Host) ([]string, error) {
 	}
 
 	return d, nil
+}
+
+// slurmOpenModeFlag is the directive that says whether a run replaces the log or adds to it.
+const slurmOpenModeFlag = "--open-mode"
+
+// slurmAppendsLog reports whether each run of a job adds to its log.
+// An array has no log of its own, and a script's own open mode stays.
+func slurmAppendsLog(job *model.JobSpec) bool {
+	return job.Array == nil && !directive.Has(job.Specs.RemainingFlags, slurmOpenModeFlag)
+}
+
+// slurmEmptyLog is the script lines that empty the log on the first run, so an older job's log at that path does not stay.
+// Slurm sets SLURM_RESTART_COUNT only in a job that runs again.
+func slurmEmptyLog(job *model.JobSpec) string {
+	if !slurmAppendsLog(job) {
+		return ""
+	}
+	return "if [ -z \"${SLURM_RESTART_COUNT:-}\" ]; then : > /dev/stdout; : > /dev/stderr; fi\n"
 }
 
 // buildSlurmSubmitArgs returns the sbatch argument list for the given deps and script path.

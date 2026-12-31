@@ -22,7 +22,8 @@ var Kind = &model.Kind{
 	JobIDExpr:    "${" + jobenv.Slurm.JobID + "}",
 	NodeNameExpr: "${SLURMD_NODENAME}",
 
-	MultiRank: true,
+	MultiRank:   true,
+	StopSignals: []string{"TERM", "INT"},
 
 	Read:   parseSlurm,
 	Prefix: "#SBATCH",
@@ -35,7 +36,7 @@ var Kind = &model.Kind{
 	},
 	Dependencies: []string{model.DependencyAfterOK, model.DependencyAfterNotOK, model.DependencyAfterAny},
 	Script: model.ScriptParts{
-		Ext: ".sbatch", Directives: slurmDirectives, MemVar: slurmMemVar, NodeRanks: slurmNodeRanks,
+		Ext: ".sbatch", Directives: slurmDirectives, Begin: slurmEmptyLog, MemVar: slurmMemVar, NodeRanks: slurmNodeRanks,
 		JobID: "$SLURM_JOB_ID", ArrayJobID: "$SLURM_ARRAY_JOB_ID", ArrayIndex: "$SLURM_ARRAY_TASK_ID",
 	},
 }

@@ -9,12 +9,12 @@ import (
 // What a condatainer inside needs is set by the launch itself. A shell's own variables are not.
 func TestKeptHostEnv(t *testing.T) {
 	environ := []string{
-		"SLURM_JOB_ID=12", "PBS_NODEFILE=/n", "LSF_TMPDIR=/l", "NCPU=4", "CNT_NCPU=4", "OMP_NUM_THREADS=4",
+		"SLURM_JOB_ID=12", "PBS_NODEFILE=/n", "LSF_TMPDIR=/l", "NCPU=4", "CNT_JOB_NCPU=4", "OMP_NUM_THREADS=4",
 		"TMPDIR=/t", "CNT_ROOT=/r", "CNT_EXTRA_ROOT=/x", "CNT_CONFIG_BIND=/d", "SCRATCH=/s", "XDG_CONFIG_HOME=/c", "USER=me", "EDITOR=vi", "MY_TOKEN=s", "TMP=/a", "TEMP=/b", "APPTAINERENV_TEMP=/c",
 	}
 	got := KeptHostEnv(environ, []string{"--cleanenv", "--no-env=TMP,OTHER"})
 	want := []string{
-		"SLURM_JOB_ID=12", "PBS_NODEFILE=/n", "LSF_TMPDIR=/l", "NCPU=4", "CNT_NCPU=4", "OMP_NUM_THREADS=4",
+		"SLURM_JOB_ID=12", "PBS_NODEFILE=/n", "LSF_TMPDIR=/l", "NCPU=4", "CNT_JOB_NCPU=4", "OMP_NUM_THREADS=4",
 		"TMPDIR=/t", "CNT_ROOT=/r", "CNT_EXTRA_ROOT=/x", "CNT_CONFIG_BIND=/d", "SCRATCH=/s", "XDG_CONFIG_HOME=/c", "USER=me",
 	}
 	if !slices.Equal(got, want) {

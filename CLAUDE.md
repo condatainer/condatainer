@@ -109,6 +109,7 @@ Three places, three jobs.
 - Cobra `Long` replaces `Short` in `--help`, so `Long` must stand alone. No `Example` on group commands.
 - Terminal text fits a terminal of 80 columns, so every line is not greater than 80 columns.
   - A command line in `Usage` or `Example` is never wrapped, so it may be longer.
+  - A flag's help may be longer, since the terminal wraps it. Keep it clear and concise.
   - A longer line wraps and breaks its bullet. Never hard-wrap a sentence to fix it.
   - Write short sentences, one fact per bullet.
   - A bullet list in help has at most 6 bullets. Cut the minor ones or group related ones.

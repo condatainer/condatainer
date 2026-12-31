@@ -351,6 +351,8 @@ A pin answers for its own keys. A build dependency only has to leave its depende
 - `--keep-build-deps` makes it an ordinary step with its own directives. That helps when a dependency needs more of a machine than its dependent.
 - A step is submitted when its recipe, or an inline build dependency, declares directives. Otherwise a heavy dependency would drag its light dependent onto the login node.
 - A step whose dependency or root was submitted is submitted too, with an `afterok` edge.
+- Jobs are submitted before the next step that does work in the foreground, so none waits for a local build that can take hours.
+- A refused job blocks only what waits for it. The other jobs are still submitted.
 - Each declared project path is one job.
 - The submitting process reserves the target with an ordinary producer lock carrying the job ID. There is no job-state file.
 - Re-running the restore is the resume. It reports live jobs, clears dead ones and resubmits, and adopts published output.

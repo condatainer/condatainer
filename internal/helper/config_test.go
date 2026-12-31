@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/condatainer/condatainer/internal/helper/helperscript"
-	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 )
 
 // A saved mem or time is stored with its unit; any other key as given.
@@ -84,13 +84,13 @@ func TestApplySavedDefaultsFillsOnlyWhatIsEmpty(t *testing.T) {
 		"param.auth": "github", "param.theme": "light", "slot.r": "r/4.5",
 	}
 	opts := RunOptions{
-		Resources: &scheduler.ResourceSpec{CpusPerTask: 2},
+		Resources: &model.ResourceSpec{CpusPerRank: 2},
 		Partition: "typed",
 		Params:    map[string]string{"theme": "dark"},
 	}
 	used := ApplySavedDefaults(h, saved, &opts)
 
-	if opts.Resources.CpusPerTask != 2 || opts.Resources.GetMemPerNodeMB() != 16*1024 || opts.Resources.Time != 2*time.Hour {
+	if opts.Resources.CpusPerRank != 2 || opts.Resources.GetMemPerNodeMB() != 16*1024 || opts.Resources.Time != 2*time.Hour {
 		t.Errorf("Resources = %+v, want cpu 2 (given), mem 16G, time 2h", opts.Resources)
 	}
 	if opts.Account != "lab" || opts.Partition != "typed" {

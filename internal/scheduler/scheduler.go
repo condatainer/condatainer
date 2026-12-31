@@ -1,440 +1,19 @@
-// Package scheduler provides a unified interface for HPC job schedulers
+// Package scheduler finds the job scheduler of this machine, reads what a script asks of one, and shows jobs and partitions.
 package scheduler
 
 import (
 	"bytes"
-	"fmt"
-	"os"
-	"path/filepath"
-	"slices"
-	"strconv"
 	"strings"
-	"time"
 
-	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
+	"github.com/condatainer/condatainer/internal/scheduler/directive"
 	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
-	"github.com/condatainer/condatainer/internal/utils"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 )
-
-// SchedulerType represents the type of job scheduler
-type SchedulerType string
-
-const (
-	SchedulerUnknown  SchedulerType = ""
-	SchedulerSLURM    SchedulerType = "SLURM"
-	SchedulerPBS      SchedulerType = "PBS"
-	SchedulerLSF      SchedulerType = "LSF"
-	SchedulerHTCondor SchedulerType = "HTCondor"
-)
-
-// GpuSpec holds GPU requirements parsed from scheduler directives.
-// Count is per node (not total). Total GPUs = Count * ResourceSpec.Nodes.
-type GpuSpec struct {
-	Type  string // GPU type/model (e.g., "h100", "a100", "v100")
-	Count int    // Number of GPUs per node
-	Raw   string // Raw GPU specification string from scheduler
-}
-
-// GpuInfo holds information about available GPU types in the cluster
-type GpuInfo struct {
-	Type      string // GPU type/model
-	Total     int    // Total number of this GPU type
-	Available int    // Currently available
-	Partition string // Partition/queue name (optional)
-}
-
-// NodeGpu is one GPU type of a node type and how many of it one node carries.
-type NodeGpu struct {
-	Type    string
-	PerNode int
-	// Idle is the GPUs of this type that no job holds, over the nodes of the node type that take jobs.
-	// Nil when the scheduler does not report it.
-	Idle *int
-}
-
-// NodeType is a group of nodes of one partition with the same CPUs, GPUs and memory class.
-type NodeType struct {
-	Nodes int
-	// NodesUp is how many of Nodes are allocated or idle, so not down or drained. Nil when the scheduler does not report node state.
-	NodesUp *int
-	// NodesIdle is how many nodes run no job. CpusIdle is the free CPUs of nodes that take jobs, and
-	// CpusTotal is every CPU of the group, down nodes included. Each is nil when the scheduler does not report it.
-	NodesIdle *int
-	CpusIdle  *int
-	CpusTotal *int
-	Cpus      int   // CPUs per node
-	MemMB     int64 // Memory per node in MB
-	// CpusLowerBound and MemLowerBound mark a figure that is the smallest of unequal nodes.
-	// The largest node has more.
-	CpusLowerBound bool
-	MemLowerBound  bool
-	Gpus           []NodeGpu // The GPU types every node of the group carries
-}
-
-// ResourceLimits holds scheduler resource limits per partition/queue.
-// CPU and memory limits are per-node (matching how schedulers report them).
-// Where NodeTypes is set, the per-node figures and Nodes are the largest and the sum over it.
-type ResourceLimits struct {
-	MaxNodes        int           // Maximum nodes per job, 0 when unlimited or not reported
-	Nodes           int           // Nodes in the partition, 0 when not reported
-	MaxCpusPerNode  int           // Maximum CPUs per node in this partition
-	MaxMemMBPerNode int64         // Maximum memory per node in MB
-	MaxGpus         int           // Maximum GPUs per job (total across all nodes)
-	MaxTime         time.Duration // Longest one job may run, 0 when unlimited or not reported
-	TimeUnlimited   bool          // The scheduler says the partition has no time limit
-	Partition       string        // Partition/queue name these limits apply to
-	State           string        // "up" when the partition runs jobs, else the scheduler's word; "" when not reported
-	NodeTypes       []NodeType    // The partition's node groups, empty when the scheduler does not report them
-	Default         bool          // The partition a job goes to when none is named
-	// CpusLowerBound and MemLowerBound mark a figure that is the smallest of unequal nodes.
-	// The largest node has more.
-	CpusLowerBound bool
-	MemLowerBound  bool
-}
-
-// IsUp reports whether the partition runs jobs. A partition whose state is not reported counts as up.
-func (l ResourceLimits) IsUp() bool { return l.State == "" || l.State == "up" }
-
-// ResourceSpec holds compute geometry for a job.
-// A nil pointer means resource parsing failed.
-type ResourceSpec struct {
-	Nodes        int           // Number of nodes
-	Ntasks       int           // Total MPI tasks (0 = not set; use Nodes*TasksPerNode)
-	TasksPerNode int           // MPI ranks per node (0 = non-uniform distribution, e.g. multi-chunk PBS)
-	CpusPerTask  int           // CPU threads per task (OpenMP)
-	MemPerCpuMB  int64         // RAM per logical CPU in MB (SLURM --mem-per-cpu, LSF rusage[mem]÷CpusPerTask)
-	MemPerNodeMB int64         // Total RAM per node in MB (SLURM --mem, PBS mem=)
-	Gpu          *GpuSpec      // GPU requirements (nil = no GPU; Count = per node)
-	Time         time.Duration // Job walltime limit
-	Exclusive    bool          // Request exclusive node access (no other jobs on the same node)
-	// SelectExtra is the PBS select resources outside the spec, as written and joined by ":",
-	// such as "gpu_id=gpu0". Every chunk of the select carries them. Only PBS writes it.
-	SelectExtra string
-}
-
-// IsMPI returns true if the job requests more than one MPI task.
-func (rs *ResourceSpec) IsMPI() bool {
-	if rs == nil {
-		return false
-	}
-	return rs.GetNtasks() > 1
-}
-
-// IsOpenMP returns true if the job requests more than one CPU per task.
-func (rs *ResourceSpec) IsOpenMP() bool {
-	if rs == nil {
-		return false
-	}
-	return rs.CpusPerTask > 1
-}
-
-// GetNtasks returns the effective total task count.
-// Prefers Ntasks if set; otherwise returns Nodes * TasksPerNode (minimum 1).
-func (rs *ResourceSpec) GetNtasks() int {
-	if rs.Ntasks > 0 {
-		return rs.Ntasks
-	}
-	n := rs.Nodes
-	if n <= 0 {
-		n = 1
-	}
-	t := rs.TasksPerNode
-	if t <= 0 {
-		t = 1
-	}
-	return n * t
-}
-
-// GetMemPerNodeMB returns the effective memory per node in MB.
-//   - Checks MemPerCpuMB × CpusPerTask × TasksPerNode first (requires TasksPerNode > 0), then returns MemPerNodeMB directly.
-//   - Returns 0 if neither is set or geometry is insufficient to derive a value.
-func (rs *ResourceSpec) GetMemPerNodeMB() int64 {
-	if rs.MemPerCpuMB > 0 && rs.TasksPerNode > 0 {
-		cpt := rs.CpusPerTask
-		if cpt <= 0 {
-			cpt = 1
-		}
-		return rs.MemPerCpuMB * int64(cpt*rs.TasksPerNode)
-	}
-	return rs.MemPerNodeMB
-}
-
-// GetMemPerTaskMB returns the effective memory per task in MB.
-//   - Checks MemPerCpuMB × CpusPerTask first, then MemPerNodeMB ÷ TasksPerNode (treats 0 as 1).
-//   - Returns 0 if no memory is specified.
-func (rs *ResourceSpec) GetMemPerTaskMB() int64 {
-	if rs.MemPerCpuMB > 0 {
-		cpt := rs.CpusPerTask
-		if cpt <= 0 {
-			cpt = 1
-		}
-		return rs.MemPerCpuMB * int64(cpt)
-	}
-	if rs.MemPerNodeMB > 0 {
-		tpn := int64(rs.TasksPerNode)
-		if tpn < 1 {
-			tpn = 1
-		}
-		return rs.MemPerNodeMB / tpn
-	}
-	return 0
-}
-
-// RuntimeConfig holds job-level control settings (name, I/O paths, notifications).
-type RuntimeConfig struct {
-	JobName      string // Identifier for the job
-	WorkDir      string // Working directory for the job (e.g. initialdir in HTCondor, --chdir in SLURM)
-	Stdout       string // Standard output file path
-	Stderr       string // Standard error file path
-	EmailOnBegin bool   // Notification on job start
-	EmailOnEnd   bool   // Notification on job end
-	EmailOnFail  bool   // Notification on job failure/abort
-	MailUser     string // Target email/user for notifications (empty = submitting user)
-	Partition    string // Partition/queue to submit to (cleared on cross-scheduler translation)
-	Account      string // Billing/allocation account to submit under (cleared on cross-scheduler translation)
-	// ExcludeNodes is the nodes the job must not run on (cleared on cross-scheduler translation).
-	// Nil means unset, so scheduler.exclude_nodes applies. A non-nil empty list clears it.
-	ExcludeNodes []string
-}
-
-// ExcludedNodes returns the nodes the job is kept off: the job's own list when set, else
-// scheduler.exclude_nodes.
-func (rc *RuntimeConfig) ExcludedNodes() []string {
-	if rc.ExcludeNodes != nil {
-		return rc.ExcludeNodes
-	}
-	return ExcludeNodes()
-}
-
-// ClusterInfo holds cluster configuration information
-type ClusterInfo struct {
-	AvailableGpus   []GpuInfo        // Available GPU types
-	Limits          []ResourceLimits // Resource limits per partition
-	MaxCpusPerNode  int              // Maximum CPUs available per node (from node info)
-	MaxMemMBPerNode int64            // Maximum memory available per node in MB (from node info)
-}
-
-// check is the error of a cluster that told nothing: why the first query failed, or ErrClusterInfoUnavailable when none did.
-// When some queries told something, the failed ones are only printed with --debug.
-func (c *ClusterInfo) check(failed []error) error {
-	if c.MaxCpusPerNode == 0 && c.MaxMemMBPerNode == 0 && len(c.AvailableGpus) == 0 && len(c.Limits) == 0 {
-		if len(failed) > 0 {
-			return failed[0]
-		}
-		return ErrClusterInfoUnavailable
-	}
-	for _, err := range failed {
-		utils.PrintDebug("not all of the cluster was read: %v", err)
-	}
-	return nil
-}
-
-// ScriptSpecs holds the full result of parsing a scheduler script.
-type ScriptSpecs struct {
-	ScriptPath    string        // Absolute path of the parsed script (for HTCondor .sub: the executable)
-	Spec          *ResourceSpec // Compute geometry (nil = resource parse failed)
-	SpecErr       error         // Why the resource parse failed (nil when Spec is set)
-	Control       RuntimeConfig // Job control settings
-	HasDirectives bool          // True if any scheduler directive (#SBATCH, #PBS, etc.) was found
-	// NativeResources is true when a native directive set a resource, or the resource directives did not parse.
-	// A script whose directives set none takes its resources from the #KEY: headers.
-	NativeResources bool
-	// Conditions says which line each header with conditional lines chose.
-	Conditions     []jobrequest.Condition
-	RawFlags       []string      // ALL original directives — immutable audit log
-	RemainingFlags []string      // Directives not absorbed by Spec or Control
-	ScriptType     SchedulerType // Scheduler type detected from script directives
-	// ProxyVia, when non-empty, causes writeJobHeader to emit
-	// "condatainer proxy start --via <host>" at the top of the job body.
-	// Set by callers when scheduler.proxy_per_job names their job kind.
-	ProxyVia string
-}
-
-// ResolvePath returns path resolved against WorkDir when the path is relative.
-//   - If WorkDir is empty, falls back to the process CWD via filepath.Abs.
-//   - Already-absolute or empty paths are returned unchanged.
-func (rc *RuntimeConfig) ResolvePath(path string) string {
-	if path == "" || filepath.IsAbs(path) {
-		return path
-	}
-	if rc.WorkDir != "" {
-		return filepath.Join(rc.WorkDir, path)
-	}
-	if abs, err := filepath.Abs(path); err == nil {
-		return abs
-	}
-	return path
-}
-
-// AbsStdout returns the absolute path for the Stdout file, resolved against WorkDir.
-func (rc *RuntimeConfig) AbsStdout() string { return rc.ResolvePath(rc.Stdout) }
-
-// AbsStderr returns the absolute path for the Stderr file, resolved against WorkDir.
-func (rc *RuntimeConfig) AbsStderr() string { return rc.ResolvePath(rc.Stderr) }
-
-// HasSchedulerSpecs returns true if ScriptSpecs contains meaningful scheduler directives.
-// This is used to determine if a script should be submitted to a scheduler,
-// rather than relying on RawFlags which may be cleared during cross-scheduler translation.
-func HasSchedulerSpecs(specs *ScriptSpecs) bool {
-	if specs == nil {
-		return false
-	}
-	// Check if any scheduler directive was found during parsing
-	return specs.HasDirectives
-}
-
-// IsUnparsed reports having directives but no valid resource spec.
-func IsUnparsed(specs *ScriptSpecs) bool {
-	return specs != nil && specs.HasDirectives && specs.Spec == nil
-}
-
-// GetSpecDefaults returns the resources of one task for what a script does not set.
-//   - They are the scheduler.ncpu, scheduler.mem and scheduler.time settings.
-//   - Every scheduler's parser starts from them, and so does a script with no resources.
-func GetSpecDefaults() ResourceSpec {
-	rs := DefaultSpec()
-	rs.Ntasks = 1
-	return rs
-}
-
-// Override updates rs in-place with non-zero/non-nil fields from other.
-//   - Fields in other that are zero/nil are skipped (rs retains its value).
-//   - Memory is one value, per CPU or per node. Whichever other sets replaces the one rs had.
-//   - Safe to call with a nil other.
-func (rs *ResourceSpec) Override(other *ResourceSpec) {
-	if other == nil {
-		return
-	}
-	if other.Nodes > 0 {
-		rs.Nodes = other.Nodes
-	}
-	if other.Ntasks > 0 {
-		rs.Ntasks = other.Ntasks
-	}
-	if other.TasksPerNode > 0 {
-		rs.TasksPerNode = other.TasksPerNode
-	}
-	if other.CpusPerTask > 0 {
-		rs.CpusPerTask = other.CpusPerTask
-	}
-	if other.MemPerCpuMB > 0 {
-		rs.MemPerCpuMB = other.MemPerCpuMB
-		if other.MemPerNodeMB == 0 {
-			rs.MemPerNodeMB = 0 // clear default so MemPerCpuMB takes effect
-		}
-	}
-	if other.MemPerNodeMB > 0 {
-		rs.MemPerNodeMB = other.MemPerNodeMB
-		if other.MemPerCpuMB == 0 {
-			rs.MemPerCpuMB = 0 // the per-CPU value would win over the per-node one
-		}
-	}
-	if other.Gpu != nil {
-		rs.Gpu = other.Gpu
-	}
-	if other.Time > 0 {
-		rs.Time = other.Time
-	}
-	if other.Exclusive {
-		rs.Exclusive = other.Exclusive
-	}
-	if other.SelectExtra != "" {
-		rs.SelectExtra = other.SelectExtra
-	}
-}
-
-// ArraySpec describes an input-file-driven array job.
-// Each task processes one line from InputFile using the scheduler's
-// native array mechanism. Limit=0 means no concurrency cap.
-type ArraySpec struct {
-	InputFile  string   // Absolute path to input list (one entry per line)
-	Count      int      // Non-empty line count; computed by cmd/run.go
-	Limit      int      // Max concurrently running tasks (0 = unlimited)
-	ArgCount   int      // Number of shell-split tokens per line (all lines must match)
-	SampleArgs []string // Tokens from the first line, for dry-run display
-	BlankLines []int    // 1-based line numbers of all blank lines (nil = none)
-}
-
-// Dependency types for job submission.
-const (
-	DependencyAfterOK    = "afterok"    // Run only if all dependency jobs succeeded
-	DependencyAfterNotOK = "afternotok" // Run only if any dependency job failed
-	DependencyAfterAny   = "afterany"   // Run regardless of dependency job outcome
-)
-
-// Dependency represents a typed job dependency for submission.
-type Dependency struct {
-	Type   string   // DependencyAfterOK, DependencyAfterNotOK, or DependencyAfterAny
-	JobIDs []string // Job IDs to depend on
-}
-
-// CheckDependencies returns an error for the first dependency in deps that
-// scheduler t cannot express, or nil. Every Submit calls it first, so an
-// unsupported dependency is refused rather than dropped or downgraded.
-func CheckDependencies(t SchedulerType, deps []Dependency) error {
-	var known []string
-	if k := KindOf(t); k != nil {
-		known = k.dependencies
-	}
-	for _, dep := range deps {
-		if len(dep.JobIDs) == 0 {
-			continue
-		}
-		if !slices.Contains(known, dep.Type) {
-			if len(known) == 0 {
-				return fmt.Errorf("%s does not support job dependencies; nothing was submitted. Re-run once job(s) %s have finished",
-					t, strings.Join(dep.JobIDs, ", "))
-			}
-			return fmt.Errorf("%s does not support %q dependencies; nothing was submitted", t, dep.Type)
-		}
-	}
-	return nil
-}
-
-// HeaderRow is a named value in the header a job prints to its log.
-type HeaderRow struct {
-	Name, Value string
-}
-
-// JobSpec represents specifications for submitting a batch job
-type JobSpec struct {
-	Name           string       // Job name (for temp and log file naming)
-	Command        string       // One simple command, which a here-document may follow. With HandlesStop it may be any shell text
-	HandlesStop    bool         // Command traps a stop itself, so the script adds no trap
-	Specs          *ScriptSpecs // Job specifications
-	DepJobIDs      []string     // Job IDs this job depends on (always afterok, used by build chain)
-	Metadata       []HeaderRow  // Extra rows of the log header, in the order printed
-	OverrideOutput bool         // If true, always set Stdout/Stderr from Name (ignores script directives)
-	Array          *ArraySpec   // Non-nil → emit array job directives
-	KeepScript     bool         // If true, skip self-removal of the generated script after execution
-	UniqueName     bool         // If true, the script is created only when its path is free; a taken path fails with os.ErrExist
-}
-
-// ResolveResourceSpecFrom merges resources in priority order. The result is never nil.
-//   - defaults, then scriptSpecs.Spec when HasDirectives is true, then the non-zero fields of jobResources.
-//   - It tests HasDirectives, not Spec != nil. A script without directives gets Spec filled with scheduler defaults, which would replace the caller's.
-func ResolveResourceSpecFrom(defaults ResourceSpec, jobResources *ResourceSpec, scriptSpecs *ScriptSpecs) *ResourceSpec {
-	base := defaults
-	if scriptSpecs != nil && scriptSpecs.HasDirectives && scriptSpecs.Spec != nil {
-		base = *scriptSpecs.Spec
-	}
-	base.Override(jobResources)
-	return &base
-}
-
-// ResolveResourceSpec merges resources using the priority chain:
-//
-//	GetSpecDefaults() → scriptSpecs.Spec (when HasDirectives=true) → jobResources
-//
-// Always returns a non-nil *ResourceSpec.
-func ResolveResourceSpec(jobResources *ResourceSpec, scriptSpecs *ScriptSpecs) *ResourceSpec {
-	return ResolveResourceSpecFrom(GetSpecDefaults(), jobResources, scriptSpecs)
-}
 
 // JobKind is the scheduler whose job this process runs in, or nil outside a job.
 //   - It is read from the job's variables, so it is known in a container and on a node that have no scheduler command.
 //   - The active scheduler comes first when the variables of several are set.
-func JobKind() *Kind {
+func JobKind() *model.Kind {
 	if s := ActiveScheduler(); s != nil && s.Kind().InsideJob() {
 		return s.Kind()
 	}
@@ -454,22 +33,12 @@ func CurrentJobID() string {
 	return ""
 }
 
-// IsInsideJob reports whether this process runs in a job of any scheduler.
-func IsInsideJob() bool {
-	for _, s := range jobenv.Schedulers {
-		if _, ok := os.LookupEnv(s.Job); ok {
-			return true
-		}
-	}
-	return false
-}
-
 // ParsedScript contains the normalized specs and detected script type
 type ParsedScript struct {
-	Specs       *ScriptSpecs  // Normalized scheduler specifications
-	ScriptType  SchedulerType // Detected scheduler type from script directives
-	FromHeaders bool          // The resources came from #KEY: headers
-	Native      bool          // Native directives were read
+	Specs       *model.ScriptSpecs  // Normalized scheduler specifications
+	ScriptType  model.SchedulerType // Detected scheduler type from script directives
+	FromHeaders bool                // The resources came from #KEY: headers
+	Native      bool                // Native directives were read
 }
 
 // parseScriptAny reads the resources a script asks for from one source, and its job control from both.
@@ -505,78 +74,18 @@ func parseScriptAny(scriptPath string, lines []string, headers jobHeaders) (*Par
 }
 
 // parseNativeScript reads the directives written for one scheduler, or returns nil when the script has none.
-func parseNativeScript(scriptPath string, lines []string, k *Kind) (*ParsedScript, error) {
-	if !strings.HasSuffix(scriptPath, k.parseOnly) {
+func parseNativeScript(scriptPath string, lines []string, k *model.Kind) (*ParsedScript, error) {
+	if !strings.HasSuffix(scriptPath, k.ReadExt) {
 		return nil, nil
 	}
-	specs, err := k.parse(scriptPath, lines)
+	specs, err := k.Read(scriptPath, lines, hostFor(k))
 	if err != nil {
 		return nil, err
 	}
-	if specs != nil && HasSchedulerSpecs(specs) {
+	if specs != nil && model.HasSchedulerSpecs(specs) {
 		return &ParsedScript{Specs: specs, ScriptType: k.Type, Native: true}, nil
 	}
 	return nil, nil
-}
-
-// getEnvInt reads an environment variable and parses it as a positive int.
-// Returns nil if unset, empty, or not a valid positive integer.
-func getEnvInt(key string) *int {
-	val := os.Getenv(key)
-	if val == "" {
-		return nil
-	}
-	n, err := strconv.Atoi(val)
-	if err != nil || n <= 0 {
-		return nil
-	}
-	return &n
-}
-
-// getEnvInt64 reads an environment variable and parses it as a positive int64.
-// Returns nil if unset, empty, or not a valid positive integer.
-func getEnvInt64(key string) *int64 {
-	val := os.Getenv(key)
-	if val == "" {
-		return nil
-	}
-	n, err := strconv.ParseInt(val, 10, 64)
-	if err != nil || n <= 0 {
-		return nil
-	}
-	return &n
-}
-
-// jobGpuCount is the number of GPUs of the job this process runs in, or nil when unknown.
-//   - An HTCondor job's count is GpusProvisioned in its job ad. HTCondor sets CUDA_VISIBLE_DEVICES=10000 in a job without GPUs, to hide them.
-//   - Any other job's count is the entries of CUDA_VISIBLE_DEVICES.
-func jobGpuCount() *int {
-	if _, ok := os.LookupEnv(jobenv.HTCondor.Job); ok {
-		if n, ok := jobAdInt("GpusProvisioned", "RequestGPUs"); ok {
-			count := int(n)
-			return &count
-		}
-		return nil
-	}
-	return getCudaDeviceCount()
-}
-
-// getCudaDeviceCount is the number of devices CUDA_VISIBLE_DEVICES names, or nil if it is unset or empty.
-// A negative index or "NoDevFiles" names no device and ends the list, as CUDA reads it.
-func getCudaDeviceCount() *int {
-	val := os.Getenv("CUDA_VISIBLE_DEVICES")
-	if val == "" {
-		return nil
-	}
-	count := 0
-	for _, device := range strings.Split(val, ",") {
-		device = strings.TrimSpace(device)
-		if device == "NoDevFiles" || strings.HasPrefix(device, "-") {
-			break
-		}
-		count++
-	}
-	return &count
 }
 
 // ReadScriptSpecsFor reads a script's scheduler specs, translating from whichever scheduler wrote it.
@@ -585,28 +94,28 @@ func getCudaDeviceCount() *int {
 //   - A different script scheduler gives a warning, not an error.
 //   - Without directives or headers HasDirectives is false and Spec holds GetSpecDefaults().
 //   - HasDirectives and IsUnparsed tell the three states apart.
-func ReadScriptSpecsFor(scriptPath string, request jobrequest.Request, subjects jobrequest.Subjects) (*ScriptSpecs, error) {
+func ReadScriptSpecsFor(scriptPath string, request jobrequest.Request, subjects jobrequest.Subjects) (*model.ScriptSpecs, error) {
 	return readScriptSpecs(scriptPath, jobHeaders{request: request, subjects: subjects})
 }
 
 // ReadScriptSpecsText is ReadScriptSpecsFor on a script held in memory. name stands for it in messages.
-func ReadScriptSpecsText(name string, text []byte, request jobrequest.Request, subjects jobrequest.Subjects) (*ScriptSpecs, error) {
-	lines, err := scanLines(bytes.NewReader(text))
+func ReadScriptSpecsText(name string, text []byte, request jobrequest.Request, subjects jobrequest.Subjects) (*model.ScriptSpecs, error) {
+	lines, err := directive.ScanLines(bytes.NewReader(text))
 	if err != nil {
 		return nil, err
 	}
 	return specsOfLines(name, lines, jobHeaders{request: request, subjects: subjects})
 }
 
-func readScriptSpecs(scriptPath string, headers jobHeaders) (*ScriptSpecs, error) {
-	lines, err := readFileLines(scriptPath)
+func readScriptSpecs(scriptPath string, headers jobHeaders) (*model.ScriptSpecs, error) {
+	lines, err := directive.ReadLines(scriptPath)
 	if err != nil {
 		return nil, err
 	}
 	return specsOfLines(scriptPath, lines, headers)
 }
 
-func specsOfLines(scriptPath string, lines []string, headers jobHeaders) (*ScriptSpecs, error) {
+func specsOfLines(scriptPath string, lines []string, headers jobHeaders) (*model.ScriptSpecs, error) {
 	parsed, err := parseScriptAny(scriptPath, lines, headers)
 	if err != nil {
 		return nil, err
@@ -615,9 +124,9 @@ func specsOfLines(scriptPath string, lines []string, headers jobHeaders) (*Scrip
 	// No scheduler directives found — return a default spec with HasDirectives=false.
 	// Callers must check HasDirectives (not nil) to distinguish from a parsed spec.
 	if parsed == nil {
-		d := GetSpecDefaults()
+		d := model.GetSpecDefaults()
 		d.Nodes = 1 // single-node default for local scripts
-		return &ScriptSpecs{
+		return &model.ScriptSpecs{
 			ScriptPath:    scriptPath,
 			HasDirectives: false,
 			Spec:          &d,
@@ -628,7 +137,7 @@ func specsOfLines(scriptPath string, lines []string, headers jobHeaders) (*Scrip
 	parsed.Specs.ScriptType = parsed.ScriptType
 
 	// Check for scheduler mismatch
-	if hostType := HostType(); hostType != SchedulerUnknown && parsed.ScriptType != hostType {
+	if hostType := HostType(); hostType != model.SchedulerUnknown && parsed.ScriptType != hostType {
 		// Clear RemainingFlags on cross-scheduler translation:
 		// scheduler-specific unrecognized flags cannot be translated.
 		// RawFlags is the immutable audit log — never cleared.

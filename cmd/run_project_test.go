@@ -16,7 +16,7 @@ import (
 	"github.com/condatainer/condatainer/internal/project/projecttest"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/runtime/runscript"
-	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/testenv"
 )
 
@@ -193,8 +193,8 @@ func TestDryRunRefusalsNamesAMissingDependency(t *testing.T) {
 
 // Directives that could not be parsed and blank lines in the array file stop the run before its dependencies are read.
 func TestDryRunRefusalsNamesWhatStopsTheRunBeforeItsDependencies(t *testing.T) {
-	specs := &scheduler.ScriptSpecs{HasDirectives: true, SpecErr: errors.New("--ntasks=x: not a whole number")}
-	array := &scheduler.ArraySpec{BlankLines: []int{3}}
+	specs := &model.ScriptSpecs{HasDirectives: true, SpecErr: errors.New("--ntasks=x: not a whole number")}
+	array := &model.ArraySpec{BlankLines: []int{3}}
 
 	got := dryRunRefusals(context.Background(), "", runscript.Header{}, specs, array, &projectContext{}, []string{"--array"})
 	if len(got) != 2 || !strings.Contains(got[0], "--ntasks=x") || !strings.Contains(got[1], "blank lines (line 3)") {

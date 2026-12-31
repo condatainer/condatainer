@@ -29,7 +29,7 @@ func KeepAfterLogout(what string) {
 	if _, err := exec.LookPath("loginctl"); err != nil {
 		return
 	}
-	name := currentUsername()
+	name := CurrentUsername()
 	if name == "" {
 		return
 	}
@@ -78,8 +78,8 @@ func parseSystemdBool(s string) killSetting {
 	return killUnknown
 }
 
-// currentUsername is the login name of the current user.
-func currentUsername() string {
+// CurrentUsername is the login name of the current user.
+func CurrentUsername() string {
 	if u, err := user.Current(); err == nil && u.Username != "" {
 		return u.Username
 	}

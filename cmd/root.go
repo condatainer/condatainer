@@ -19,6 +19,8 @@ import (
 	"github.com/condatainer/condatainer/internal/runtime/proxy"
 	"github.com/condatainer/condatainer/internal/runtime/usage"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/command"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/toolpath"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/spf13/cobra"
@@ -189,12 +191,12 @@ var rootCmd = &cobra.Command{
 		}
 
 		// Step 7: Apply resource defaults from config
-		scheduler.DefaultCommandTimeout = scheduler.CommandTimeout()
+		command.Timeout = scheduler.CommandTimeout()
 
 		// Step 8: Initialize scheduler if job submission is enabled
 		if scheduler.Enabled() {
 			schedType, err := scheduler.Init()
-			if err == nil && schedType != scheduler.SchedulerUnknown {
+			if err == nil && schedType != model.SchedulerUnknown {
 				utils.PrintDebug("Scheduler initialized: %s (%s)", schedType, scheduler.ActiveScheduler().Bin())
 			} else if err != nil {
 				utils.PrintDebug("Scheduler not available: %v", err)

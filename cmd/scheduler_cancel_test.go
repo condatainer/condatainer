@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -21,7 +22,7 @@ type cancelSetup struct {
 }
 
 // runCancel runs `scheduler cancel` against sched and returns what it printed.
-func runCancel(t *testing.T, sched scheduler.Client, setup *cancelSetup, args ...string) (string, error) {
+func runCancel(t *testing.T, sched model.Client, setup *cancelSetup, args ...string) (string, error) {
 	t.Helper()
 	scheduler.SetActiveScheduler(sched)
 	oldYes, oldTerm, oldConfirm := utils.YesMode, haveTerminal, confirmCancel
@@ -121,8 +122,8 @@ func TestCancelOnlyUnknownIDsCallsNothing(t *testing.T) {
 }
 
 func TestCancelRefusalIsReportedAndSetsTheExitStatus(t *testing.T) {
-	f := &fakeJobScheduler{jobs: fakeQueue(), cancel: func(ids []string) ([]scheduler.CancelResult, error) {
-		return []scheduler.CancelResult{{ID: "21", Outcome: scheduler.CancelError, Message: "Access denied"}, {ID: "9", Outcome: scheduler.CancelSent}}, nil
+	f := &fakeJobScheduler{jobs: fakeQueue(), cancel: func(ids []model.JobID) ([]model.CancelResult, error) {
+		return []model.CancelResult{{ID: model.JobID{Job: "21"}, Outcome: model.CancelError, Message: "Access denied"}, {ID: model.JobID{Job: "9"}, Outcome: model.CancelSent}}, nil
 	}}
 	out, err := runCancel(t, f, &cancelSetup{}, "21", "9")
 	if !errors.Is(err, errSomeNotCancelled) {
@@ -134,7 +135,7 @@ func TestCancelRefusalIsReportedAndSetsTheExitStatus(t *testing.T) {
 }
 
 func TestCancelFailedCallIsAnError(t *testing.T) {
-	f := &fakeJobScheduler{jobs: fakeQueue(), cancel: func([]string) ([]scheduler.CancelResult, error) {
+	f := &fakeJobScheduler{jobs: fakeQueue(), cancel: func([]model.JobID) ([]model.CancelResult, error) {
 		return nil, errors.New("Unable to contact slurm controller")
 	}}
 	out, err := runCancel(t, f, &cancelSetup{}, "21")
@@ -241,8 +242,8 @@ func TestCancelJSONOfAByNamePreviewCancelsNothing(t *testing.T) {
 }
 
 func TestCancelJSONWithYesReportsEachJob(t *testing.T) {
-	f := &fakeJobScheduler{jobs: fakeQueue(), cancel: func(ids []string) ([]scheduler.CancelResult, error) {
-		return []scheduler.CancelResult{{ID: "21", Outcome: scheduler.CancelSent}, {ID: "9", Outcome: scheduler.CancelError, Message: "Access denied"}}, nil
+	f := &fakeJobScheduler{jobs: fakeQueue(), cancel: func(ids []model.JobID) ([]model.CancelResult, error) {
+		return []model.CancelResult{{ID: model.JobID{Job: "21"}, Outcome: model.CancelSent}, {ID: model.JobID{Job: "9"}, Outcome: model.CancelError, Message: "Access denied"}}, nil
 	}}
 	out, err := runCancel(t, f, &cancelSetup{yes: true}, "--json", "21", "9", "999")
 	if !errors.Is(err, errSomeNotCancelled) {
@@ -271,5 +272,14 @@ func TestCancelJSONByIDCancelsWithoutYes(t *testing.T) {
 	}
 	if jsonJobs(t, out)[0]["cancel"] != "sent" {
 		t.Errorf("out = %s", out)
+	}
+}
+
+// A job is cancelled by either form of its ID, and once when both are given.
+func TestCancelByTheOtherFormOfAnID(t *testing.T) {
+	f := &fakeJobScheduler{jobs: []model.JobInfo{{ID: model.JobID{Job: "21"}, Alias: model.JobID{Job: "21", Task: "21_0"}, State: model.JobRunning}}}
+	out, err := runCancel(t, f, &cancelSetup{}, "21_0", "21")
+	if err != nil || len(f.cancelled) != 1 || strings.Join(f.cancelled[0], " ") != "21" || !strings.Contains(out, "Cancelled: 21\n") {
+		t.Errorf("cancelled %v, %v\n%s", f.cancelled, err, out)
 	}
 }

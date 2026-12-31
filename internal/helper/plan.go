@@ -19,6 +19,7 @@ import (
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -27,8 +28,8 @@ import (
 type RunPlan struct {
 	Options       RunOptions
 	Header        helperscript.Header
-	Spec          *scheduler.ResourceSpec
-	Scheduler     scheduler.Client
+	Spec          *model.ResourceSpec
+	Scheduler     model.Client
 	UserOverlays  []string
 	NamedOverlays []string
 	// Slots lists each bound #SLOT:, in the order declared, with the overlay it mounts.
@@ -205,8 +206,15 @@ func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
 		return nil, fmt.Errorf("helper %s: %w", opts.ScriptName, err)
 	}
 	plan := &RunPlan{Options: opts, Header: h}
-	plan.Spec = resolveSpec(h.Resources, opts.Resources)
 	plan.Scheduler, _ = detectScheduler(opts.NoSubmit)
+	var shell model.ShellSettings
+	if plan.Scheduler != nil {
+		script := &model.ScriptSpecs{Spec: resolveSpec(h.Resources, shell, nil)}
+		if shell, err = scheduler.ShellSettings(plan.Scheduler.Kind(), script); err != nil {
+			return plan, err
+		}
+	}
+	plan.Spec = resolveSpec(h.Resources, shell, opts.Resources)
 
 	urlMode, err := resolveURLMode(opts.ScriptName, h.URLMode)
 	if err != nil {
@@ -448,11 +456,15 @@ func ExecutePlan(ctx context.Context, plan *RunPlan) (string, error) {
 	if plan.submits() {
 		logger.Info("Submitting helper job", "name", plan.Options.ScriptName)
 		jobID, err := plan.Scheduler.Submit(ctx, wrapperPath, nil)
+		if errors.Is(err, model.ErrJobIDUnknown) {
+			// The job may run, and it needs its state directory.
+			return "", err
+		}
 		if err != nil {
 			os.RemoveAll(stateDir)
 			return "", fmt.Errorf("job submission failed: %w", err)
 		}
-		run := newHelperRun(helperID, plan.Options.ScriptName, jobID, cwd, plan.Spec.Time,
+		run := newHelperRun(helperID, plan.Options.ScriptName, jobID.String(), cwd, plan.Spec.Time,
 			plan.Options, plan.UserOverlays, plan.Spec, plan.Given, "pending", string(plan.Scheduler.Kind().Type))
 		run.URLMode = plan.URLMode
 		run.Slots = plan.SlotNames()

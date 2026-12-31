@@ -6,12 +6,12 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"syscall"
 	"time"
 
 	"github.com/condatainer/condatainer/internal/config"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // ErrLaunch is a failure to bring up a worker that answers.
@@ -44,7 +44,7 @@ var (
 //   - The worker runs in a session of its own with no input or output, and goes on after Launch returns.
 //   - Workers started together are settled by the lock of the socket: one serves and the others exit.
 func Launch(dir string) error {
-	name := currentUsername()
+	name := utils.CurrentUsername()
 	if name == "" {
 		return fmt.Errorf("%w: the user name is unknown", ErrLaunch)
 	}
@@ -104,12 +104,4 @@ func answers(path string) bool {
 	}
 	conn.Close()
 	return true
-}
-
-// currentUsername is the login name of the current user.
-func currentUsername() string {
-	if u, err := user.Current(); err == nil && u.Username != "" {
-		return u.Username
-	}
-	return os.Getenv("USER")
 }

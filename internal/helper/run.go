@@ -31,6 +31,8 @@ import (
 	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
+	"github.com/condatainer/condatainer/internal/scheduler/jobscript"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/condatainer/condatainer/internal/utils/units"
 )
@@ -40,7 +42,7 @@ type RunOptions struct {
 	ScriptPath string
 	ScriptName string
 	// Resources holds user-specified resource values (nil = use script/config defaults).
-	Resources *scheduler.ResourceSpec
+	Resources *model.ResourceSpec
 	// EnvChange is what the job does to EnvImg before the helper starts, or nil. History leaves it out, so a rerun does not repeat it.
 	EnvChange *EnvChange
 	// InstallOptional names the optional #DEP: lines the job installs when missing.
@@ -69,33 +71,33 @@ type RunOptions struct {
 	Params map[string]string
 }
 
-func detectScheduler(noSubmit bool) (scheduler.Client, error) {
+func detectScheduler(noSubmit bool) (model.Client, error) {
 	if noSubmit || !scheduler.Enabled() {
 		if !noSubmit && !config.IsInsideContainer() {
 			scheduler.WarnUnusable()
 		}
-		return nil, scheduler.ErrSchedulerNotFound
+		return nil, model.ErrSchedulerNotFound
 	}
 	if sched := scheduler.ActiveScheduler(); sched != nil {
 		if sched.Kind().InsideJob() {
-			return nil, scheduler.ErrSchedulerNotFound
+			return nil, model.ErrSchedulerNotFound
 		}
 		return sched, nil
 	}
 	sched, err := scheduler.Find()
 	if err != nil {
-		return nil, scheduler.ErrSchedulerNotFound
+		return nil, model.ErrSchedulerNotFound
 	}
 	if sched.Kind().InsideJob() {
-		return nil, scheduler.ErrSchedulerNotFound
+		return nil, model.ErrSchedulerNotFound
 	}
 	return sched, nil
 }
 
-// FormatGpuSpec formats a ResourceSpec's GPU field as a string scheduler.ParseGPU reads back.
+// FormatGpuSpec formats a ResourceSpec's GPU field as a string model.ParseGPU reads back.
 //   - A type of "" or "gpu" means any GPU, so only the count is written.
 //   - Returns "" when no GPU is set.
-func FormatGpuSpec(spec *scheduler.ResourceSpec) string {
+func FormatGpuSpec(spec *model.ResourceSpec) string {
 	if spec == nil || spec.Gpu == nil {
 		return ""
 	}
@@ -110,15 +112,18 @@ func FormatGpuSpec(spec *scheduler.ResourceSpec) string {
 
 // ResolveHelperSpec returns the effective ResourceSpec of a helper, its resource headers over the scheduler defaults.
 //   - Used for display and prompts. A value not set is left zero.
-func ResolveHelperSpec(h helperscript.Header) *scheduler.ResourceSpec {
-	return resolveSpec(h.Resources, nil)
+func ResolveHelperSpec(h helperscript.Header) *model.ResourceSpec {
+	return resolveSpec(h.Resources, model.ShellSettings{}, nil)
 }
 
-// resolveSpec merges resources with priority: scheduler defaults < the helper's resource headers < overrides.
-func resolveSpec(resources jobrequest.Resources, overrides *scheduler.ResourceSpec) *scheduler.ResourceSpec {
-	base := scheduler.DefaultSpec()
+// resolveSpec merges resources with priority: scheduler defaults < the helper's resource headers < the shell's settings < overrides.
+// A run always has a walltime, so a shell without a time limit leaves the one below it.
+func resolveSpec(resources jobrequest.Resources, shell model.ShellSettings, overrides *model.ResourceSpec) *model.ResourceSpec {
+	base := model.DefaultSpec()
 	r := scheduler.PlainResources(resources)
-	base.Override(&scheduler.ResourceSpec{CpusPerTask: r.CpusPerTask, MemPerNodeMB: r.MemPerNodeMB, Time: r.Time, Gpu: r.Gpu})
+	base.Override(&model.ResourceSpec{CpusPerRank: r.CpusPerRank, MemPerRankMB: r.MemPerRankMB, Time: r.Time, Gpu: r.Gpu})
+	shell.NoTimeLimit = false
+	shell.ApplyResources(&base)
 	base.Override(overrides)
 	return &base
 }
@@ -133,7 +138,7 @@ const stopGraceSecs = 30
 //   - It uses `exec`, not `e`, so nothing is autoloaded.
 //   - The script runs through its own shebang.
 //   - A GPU request in spec forces --load-gpu, even with autoload_gpu off.
-func buildCondatainerCmd(opts RunOptions, spec *scheduler.ResourceSpec) (string, error) {
+func buildCondatainerCmd(opts RunOptions, spec *model.ResourceSpec) (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return "", fmt.Errorf("could not locate condatainer binary: %w", err)
@@ -323,7 +328,7 @@ func PackageRange(p helperscript.Package) string {
 //   - steps run in order before the container. One that fails or is stopped ends the run with its exit code.
 //   - The final `(exit $_cnt_exit)` carries the container's exit code to the `_EXIT_CODE=$?` line WriteJobScript appends.
 func buildHelperCommandBody(exe, id, name, cwd, stateDir string, walltime time.Duration,
-	params map[string]string, sched scheduler.Client, containerCmd string, binds []string, bindAll bool, urlMode string, steps ...JobStep) string {
+	params map[string]string, sched model.Client, containerCmd string, binds []string, bindAll bool, urlMode string, steps ...JobStep) string {
 
 	jobIDExpr := "$$" // headless: shell PID
 	if sched != nil {
@@ -406,6 +411,11 @@ func buildHelperCommandBody(exe, id, name, cwd, stateDir string, walltime time.D
 	// scheduler uses the shell variable so it works for both the scheduler-assigned dir
 	// and the /tmp fallback (scheduler-assigned dirs being wiped twice is harmless).
 	cleanupTrap := `"$_cnt_bin" _helper done --exit-code 130`
+	signals := "TERM INT"
+	if sched != nil {
+		cleanupTrap += " --stopped"
+		signals = strings.Join(sched.Kind().StopSignals, " ")
+	}
 	if sched == nil {
 		parentDir := config.GetTmpDir()
 		jobTmpDir := filepath.Join(parentDir, id)
@@ -415,7 +425,7 @@ func buildHelperCommandBody(exe, id, name, cwd, stateDir string, walltime time.D
 	} else {
 		cleanupTrap += `; rm -rf "$CNT_HELPER_TMPDIR"`
 	}
-	fmt.Fprintf(&sb, "trap '%s; exit 130' TERM INT\n", cleanupTrap)
+	fmt.Fprintf(&sb, "trap '%s; exit 130' %s\n", cleanupTrap, signals)
 
 	// Headless walltime watchdog: background subshell that ignores TERM/INT so it
 	// survives the group SIGTERM it sends, then SIGKILLs after a 2-minute grace period.
@@ -451,7 +461,7 @@ func buildHelperCommandBody(exe, id, name, cwd, stateDir string, walltime time.D
 	// command has a pid is forwarded right after it starts.
 	fmt.Fprintln(&sb, `_cnt_child=`)
 	fmt.Fprintln(&sb, `_cnt_stopped=0`)
-	fmt.Fprintln(&sb, `trap '_cnt_stopped=1; [ -n "$_cnt_child" ] && kill -TERM $_cnt_child 2>/dev/null' TERM INT`)
+	fmt.Fprintln(&sb, `trap '_cnt_stopped=1; [ -n "$_cnt_child" ] && kill -TERM $_cnt_child 2>/dev/null' `+signals)
 	fmt.Fprintln(&sb, `_cnt_run() {`)
 	fmt.Fprintln(&sb, `  [ $_cnt_stopped = 1 ] && return 130`)
 	fmt.Fprintln(&sb, `  "$@" &`)
@@ -487,11 +497,16 @@ func buildHelperCommandBody(exe, id, name, cwd, stateDir string, walltime time.D
 	fmt.Fprintln(&sb)
 
 	// Disarm the trap, kill the watchdog, then record done with the exit code.
-	fmt.Fprintln(&sb, `trap - TERM INT`)
+	fmt.Fprintln(&sb, `trap - `+signals)
 	if sched == nil {
 		fmt.Fprintln(&sb, `kill -KILL -$_cnt_watchdog_pid 2>/dev/null`)
 	}
-	fmt.Fprintln(&sb, `"$_cnt_bin" _helper done --exit-code $_cnt_exit`)
+	stopped := ""
+	if sched != nil { // only a scheduler runs a stopped job again
+		fmt.Fprintln(&sb, `_cnt_how=; [ $_cnt_stopped = 1 ] && _cnt_how=--stopped`)
+		stopped = " $_cnt_how"
+	}
+	fmt.Fprintln(&sb, `"$_cnt_bin" _helper done --exit-code $_cnt_exit`+stopped)
 	if sched == nil {
 		parentDir := config.GetTmpDir()
 		jobTmpDir := filepath.Join(parentDir, id)
@@ -578,19 +593,25 @@ func makeStateDir(id string) bool {
 // buildHelperScriptSpecs constructs a ScriptSpecs for use with WriteJobScript.
 // Stdout and Stderr are /dev/null because the command body uses `exec >>` to
 // redirect output to the per-ID state dir; the scheduler-level log is unused.
-// account/partition fall back to scheduler.Account()/.Partition when empty —
+// account/partition fall back to the shell's, then to scheduler.Account()/.Partition when empty —
 // there is no script-header tier for either (unlike cpu/mem/time/gpu), since a script
 // author has no way to know a user's cluster account.
-func buildHelperScriptSpecs(name, cwd, account, partition string, excludeNodes []string, spec *scheduler.ResourceSpec) *scheduler.ScriptSpecs {
+func buildHelperScriptSpecs(name, cwd, account, partition string, shell model.ShellSettings, excludeNodes []string, spec *model.ResourceSpec) *model.ScriptSpecs {
+	if account == "" {
+		account = shell.Account
+	}
+	if partition == "" {
+		partition = shell.Partition
+	}
 	if account == "" {
 		account = scheduler.Account()
 	}
 	if partition == "" {
 		partition = scheduler.Partition()
 	}
-	ss := &scheduler.ScriptSpecs{
+	ss := &model.ScriptSpecs{
 		Spec: spec,
-		Control: scheduler.RuntimeConfig{
+		Control: model.RuntimeConfig{
 			JobName:      "cnt-h-" + name,
 			WorkDir:      cwd,
 			Stdout:       "/dev/null",
@@ -602,7 +623,7 @@ func buildHelperScriptSpecs(name, cwd, account, partition string, excludeNodes [
 		HasDirectives: spec != nil,
 	}
 	if scheduler.ProxyPerJob(scheduler.ProxyHelper) {
-		ss.ProxyVia = scheduler.LoginNode()
+		ss.ProxyVia = jobscript.LoginNode()
 	}
 	return ss
 }
@@ -633,7 +654,7 @@ func copyScript(scriptPath, stateDir string) error {
 //   - Headless (sched == nil) writes job.sh directly, exporting the spec's resource variables as a scheduler job script does.
 //   - Otherwise it delegates to scheduler.WriteJobScript with the state dir as output dir.
 func generateWrapper(id, name, cwd, scriptPath, stateDir, account, partition string, excludeNodes []string, walltime time.Duration,
-	params map[string]string, spec *scheduler.ResourceSpec, sched scheduler.Client,
+	params map[string]string, spec *model.ResourceSpec, sched model.Client,
 	containerCmd string, binds []string, urlMode string, steps ...JobStep) (string, error) {
 
 	exe, err := os.Executable()
@@ -658,7 +679,7 @@ func generateWrapper(id, name, cwd, scriptPath, stateDir, account, partition str
 		}
 		fmt.Fprintln(f, "#!/bin/bash")
 		if spec != nil {
-			for _, kv := range scheduler.ResourceEnvVars(spec) {
+			for _, kv := range jobscript.ResourceEnvVars(spec) {
 				fmt.Fprintf(f, "export %s\n", kv)
 			}
 		}
@@ -670,11 +691,15 @@ func generateWrapper(id, name, cwd, scriptPath, stateDir, account, partition str
 		return shPath, nil
 	}
 
-	jobSpec := &scheduler.JobSpec{
+	shell, err := scheduler.ShellSettings(sched.Kind(), &model.ScriptSpecs{Spec: spec})
+	if err != nil {
+		return "", err
+	}
+	jobSpec := &model.JobSpec{
 		Name:        "cnt-h-" + name,
 		Command:     body,
 		HandlesStop: true,
-		Specs:       buildHelperScriptSpecs(name, cwd, account, partition, excludeNodes, spec),
+		Specs:       buildHelperScriptSpecs(name, cwd, account, partition, shell, excludeNodes, spec),
 		KeepScript:  true,
 	}
 
@@ -778,7 +803,7 @@ func normalizeOverlayForHistory(path, cwd string) string {
 // Overlay paths are normalized to logical names (internal) or CWD-relative paths (external)
 // before storage so history entries are portable across installs.
 func newHelperRun(id, name, jobID, cwd string, walltime time.Duration,
-	opts RunOptions, userOverlays []string, spec *scheduler.ResourceSpec, params map[string]string, status, runner string) *HelperRun {
+	opts RunOptions, userOverlays []string, spec *model.ResourceSpec, params map[string]string, status, runner string) *HelperRun {
 	normalizedOverlays := make([]string, len(userOverlays))
 	for i, ol := range userOverlays {
 		normalizedOverlays[i] = normalizeOverlayForHistory(ol, cwd)
@@ -803,7 +828,7 @@ func newHelperRun(id, name, jobID, cwd string, walltime time.Duration,
 		run.Account, run.Partition = opts.Account, opts.Partition
 	}
 	if spec != nil {
-		run.CPU = spec.CpusPerTask
+		run.CPU = spec.CpusPerRank
 		if mb := spec.GetMemPerNodeMB(); mb > 0 {
 			run.Mem = units.FormatSizeInput(mb)
 		}

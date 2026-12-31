@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/condatainer/condatainer/internal/config"
-	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/jobscript"
 	"github.com/condatainer/condatainer/internal/settings"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -217,7 +217,7 @@ func TestResolveChoosesTheNode(t *testing.T) {
 		t.Skipf("hostname %q is not a plain host name", host)
 	}
 	t.Setenv("SLURM_JOB_ID", "1")
-	t.Setenv(scheduler.LoginNodeVar, "login02")
+	t.Setenv(jobscript.LoginNodeVar, "login02")
 	for _, tc := range []struct {
 		name, defaultOn, on string
 		want                target
@@ -244,8 +244,8 @@ func TestResolveChoosesTheNode(t *testing.T) {
 	}
 
 	t.Run("login with none recorded in a job", func(t *testing.T) {
-		t.Setenv(scheduler.LoginNodeVar, "")
-		os.Unsetenv(scheduler.LoginNodeVar)
+		t.Setenv(jobscript.LoginNodeVar, "")
+		os.Unsetenv(jobscript.LoginNodeVar)
 		if _, err := (&Relay{}).resolve("login"); err == nil || !strings.Contains(err.Error(), "CNT_LOGIN_NODE") {
 			t.Errorf("err = %v, want one that names CNT_LOGIN_NODE", err)
 		}
@@ -257,7 +257,7 @@ func TestLoginOnTheLoginNodeRunsHereWithTheVariableSet(t *testing.T) {
 	if err != nil || validateNode(host) != nil {
 		t.Skipf("hostname %q is not a plain host name", host)
 	}
-	for _, k := range []string{"SLURM_JOB_ID", "PBS_JOBID", "LSB_JOBID", "_CONDOR_JOB_AD", scheduler.LoginNodeVar} {
+	for _, k := range []string{"SLURM_JOB_ID", "PBS_JOBID", "LSB_JOBID", "_CONDOR_JOB_AD", jobscript.LoginNodeVar} {
 		t.Setenv(k, "")
 		os.Unsetenv(k)
 	}
@@ -370,7 +370,7 @@ func TestAnotherNodeRunsOverSSHInBatchMode(t *testing.T) {
 func TestLoginOverSSHGivesTheCommandTheLoginNode(t *testing.T) {
 	fakeSSH(t, "OpenSSH_9.6p1")
 	t.Setenv("SLURM_JOB_ID", "1")
-	t.Setenv(scheduler.LoginNodeVar, "login02")
+	t.Setenv(jobscript.LoginNodeVar, "login02")
 	r := startRelay(t, "login")
 	got := call(t, r, Call{Argv: []string{"sh", "-c", "echo $CNT_LOGIN_NODE"}})
 	if strings.TrimSpace(got.stdout) != "login02" {

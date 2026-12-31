@@ -190,7 +190,7 @@ func TestApplyRunFlagsWinOverARerun(t *testing.T) {
 	}
 	applyRunFlags(&opts, flags, overrides, "", map[string]string{"auth": "microsoft"})
 
-	if opts.Resources.Time != 4*time.Hour || opts.Resources.CpusPerTask != 2 || opts.Resources.GetMemPerNodeMB() != 8*1024 {
+	if opts.Resources.Time != 4*time.Hour || opts.Resources.CpusPerRank != 2 || opts.Resources.GetMemPerNodeMB() != 8*1024 {
 		t.Errorf("Resources = %+v, want the flag's 4h over the run's 2 CPUs and 8G", opts.Resources)
 	}
 	if opts.Params["auth"] != "microsoft" || opts.Account != "lab" || opts.CWD != "/old" {

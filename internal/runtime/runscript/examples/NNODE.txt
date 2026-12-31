@@ -1,0 +1,2 @@
+#NRANK: 8
+#NNODE: 2     ## 4 ranks on each node

@@ -6,6 +6,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/spf13/cobra"
 )
@@ -50,14 +51,14 @@ func init() {
 
 // selectPartitions applies --cpu and --gpu, drops the partitions that are not up unless all is set, and puts them last,
 // each group in the scheduler's order. It also returns the GPU types of each partition.
-func selectPartitions(info *scheduler.ClusterInfo, cpuOnly, gpuOnly, all bool) ([]scheduler.ResourceLimits, map[string][]scheduler.GpuInfo) {
-	gpusByPartition := make(map[string][]scheduler.GpuInfo)
+func selectPartitions(info *model.ClusterInfo, cpuOnly, gpuOnly, all bool) ([]model.ResourceLimits, map[string][]model.GpuInfo) {
+	gpusByPartition := make(map[string][]model.GpuInfo)
 	for _, gpu := range info.AvailableGpus {
 		name := scheduler.PartitionName(gpu.Partition)
 		gpusByPartition[name] = append(gpusByPartition[name], gpu)
 	}
 
-	var shown []scheduler.ResourceLimits
+	var shown []model.ResourceLimits
 	for _, limit := range info.Limits {
 		hasGpu := len(gpusByPartition[scheduler.PartitionName(limit.Partition)]) > 0
 		for _, t := range limit.NodeTypes {
@@ -73,7 +74,7 @@ func selectPartitions(info *scheduler.ClusterInfo, cpuOnly, gpuOnly, all bool) (
 }
 
 // partitionRecord describes a partition for the JSON document.
-func partitionRecord(l scheduler.ResourceLimits, fallbackGpus []scheduler.GpuInfo) report.Partition {
+func partitionRecord(l model.ResourceLimits, fallbackGpus []model.GpuInfo) report.Partition {
 	p := report.Partition{
 		Name:          scheduler.PartitionName(l.Partition),
 		State:         l.State,
@@ -108,7 +109,7 @@ func runSchedulerPartitions(cmd *cobra.Command, args []string) error {
 
 	doc := &report.Partitions{Scheduler: schedulerRecord(nil, ""), Partitions: report.List[report.Partition]{}, Problems: report.List[report.Problem]{}}
 	sched, err := lookupQueryScheduler()
-	var info *scheduler.ClusterInfo
+	var info *model.ClusterInfo
 	if err == nil {
 		doc.Scheduler = schedulerRecord(sched, "")
 		info, err = sched.ClusterInfo(cmd.Context())
@@ -118,7 +119,7 @@ func runSchedulerPartitions(cmd *cobra.Command, args []string) error {
 		return writeFailure(schedulerPartitionsJSON, err, func() error { return report.Write(cmd.OutOrStdout(), doc) })
 	}
 	if info == nil {
-		info = &scheduler.ClusterInfo{}
+		info = &model.ClusterInfo{}
 	}
 
 	if schedulerPartitionsJSON {

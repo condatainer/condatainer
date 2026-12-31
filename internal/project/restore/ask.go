@@ -11,6 +11,8 @@ import (
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 )
 
 // ask puts the questions of every rebuild the plan attempts, dependency-first, and plans again with the replies.
@@ -88,8 +90,8 @@ func show(ctx context.Context, root string, plan *Plan, opts Options) {
 }
 
 // submitter is the scheduler this restore hands rebuilds to, or nil when every rebuild runs here.
-func submitter(opts Options) scheduler.Client {
-	if !opts.SubmitJobs || scheduler.IsInsideJob() {
+func submitter(opts Options) model.Client {
+	if !opts.SubmitJobs || jobenv.IsInsideJob() {
 		return nil
 	}
 	return scheduler.ActiveScheduler()

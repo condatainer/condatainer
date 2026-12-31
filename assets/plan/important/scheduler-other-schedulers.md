@@ -1,8 +1,8 @@
 # SLURM is settled, other schedulers next
 
 Status: SLURM is done and checked on two real clusters. The other schedulers are open.
-The feature is not promoted. It is under testing, and the user docs do not mention it.
-PBS, LSF and HTCondor have no `jobs`, job lookup, `cancel` or idle figures.
+The user docs show `jobs`, `cancel` and `partitions`, with PBS, LSF and HTCondor marked experimental.
+PBS, LSF and HTCondor have `jobs`, job lookup and `cancel`, checked in containers.
 PBS and HTCondor were run in Docker containers with `run` jobs. Helper jobs were not run there.
 LSF 10.1.0.15 was run in Docker containers with `run` and `create` jobs.
 None of the three has run on a real cluster.
@@ -71,7 +71,7 @@ Every line stays under 100 columns, so a terminal shows it without wrapping.
 - A node type's CPUs are the node's total. A site may reserve some, so a fit can still be refused.
 - No node listing. Per-node diagnosis stays with the scheduler's own tools.
 - A per-job cap (a QOS, `resources_max`, `MEMLIMIT`) limits a job, not a node. It is not modelled.
-- `jobs` and `cancel` are SLURM only. Others print `listing jobs is not supported on PBS`.
+- `jobs` and `cancel` work on every scheduler, with one or two calls for any number of IDs.
 - `cancel` asks before it cancels jobs a name picked.
 
 ### Terminal output
@@ -172,7 +172,7 @@ Every line stays under 100 columns, so a terminal shows it without wrapping.
    - Add a fake of the scheduler's tools to test arguments, environment and call count.
 5. Where the user allows, run the built binary on a login node.
    - Use an isolated `CNT_ROOT` and home. Remove it afterward.
-6. Keep the user docs out until the feature is promoted.
+6. Update the user docs, the scheduler guide and the scheduler details page.
    - The generated CLI reference already lists the commands from their help.
 
 ## Shared code that still knows SLURM
@@ -184,7 +184,7 @@ Fix these before, or with, the first other scheduler.
 - `internal/scheduler/jobs.go`: `idLess` and `splitTaskSuffix` sort IDs of the form `123_4`.
   - PBS `123[4].server`, LSF `123[4]` and HTCondor `cluster.proc` need their own order.
   - Let the scheduler give a sort key, or compare through `ArrayID` and `TaskID`.
-- The help of `jobs` and `cancel` uses `245068_4`-style IDs.
+- The examples of `jobs` and `cancel` use `245068_4`-style IDs. The help says to write an ID as the scheduler prints it.
   - Make it neutral, or let each scheduler describe its IDs.
 - `ResourceLimits.State` and `IsUp()` use SLURM's word `up`.
   - PBS (enabled and started) and LSF (`Open:Active`) must map to it for `partitions`.
@@ -219,9 +219,8 @@ Run on PBS Pro 19.0.0, OpenPBS 23.06.06 and HTCondor 26.0.3.
 
 ## Other schedulers
 
-This part is what listing, looking up and cancelling jobs still needs.
-A line that says "measured" was seen in a container. The rest comes from documentation.
-Confirm every command and field against the site's documentation and a probe before building.
+Listing, looking up and cancelling jobs is done on all three. What was measured is in the README of each package.
+Real GPUs, and a real cluster of each kind, are still open.
 
 ### Partitions on the other schedulers
 
@@ -369,7 +368,7 @@ Open:
 3. Implement `JobLister`, and one call for many IDs in `States` and `Cancel`.
    - Test on fixed output from the probe, on fakes of its tools, and on the shared fake lister.
 4. Update the README decisions and the help only for what that scheduler does differently.
-5. Write the user docs only when the feature is promoted. See the next section.
+5. Add what differs to the scheduler details page of the user docs.
 
 Do not build a scheduler from documentation alone.
 SLURM showed three things a reading did not:

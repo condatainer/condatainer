@@ -7,23 +7,24 @@ import (
 	"testing"
 	"time"
 
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/fatih/color"
 )
 
 func TestPartitionTable(t *testing.T) {
-	limits := []ResourceLimits{
+	limits := []model.ResourceLimits{
 		{Partition: "cpubase_interac", State: "up", MaxTime: 8 * time.Hour, Nodes: 702, MaxCpusPerNode: 192, MaxMemMBPerNode: 766000,
-			NodeTypes: []NodeType{{Nodes: 702, Cpus: 192, MemMB: 766000}}},
+			NodeTypes: []model.NodeType{{Nodes: 702, Cpus: 192, MemMB: 766000}}},
 		{Partition: "cpubackfill", State: "up", Default: true, MaxTime: 24 * time.Hour, Nodes: 709,
-			NodeTypes: []NodeType{{Nodes: 709, Cpus: 192, MemMB: 766000, MemLowerBound: true}}},
+			NodeTypes: []model.NodeType{{Nodes: 709, Cpus: 192, MemMB: 766000, MemLowerBound: true}}},
 		{Partition: "gpubase_bynode_b4", State: "up", MaxTime: 72 * time.Hour,
-			NodeTypes: []NodeType{
-				{Nodes: 6, Cpus: 112, MemMB: 2048000, Gpus: []NodeGpu{{Type: "h100", PerNode: 8}}},
-				{Nodes: 5, Cpus: 112, MemMB: 2048000, Gpus: []NodeGpu{
+			NodeTypes: []model.NodeType{
+				{Nodes: 6, Cpus: 112, MemMB: 2048000, Gpus: []model.NodeGpu{{Type: "h100", PerNode: 8}}},
+				{Nodes: 5, Cpus: 112, MemMB: 2048000, Gpus: []model.NodeGpu{
 					{Type: "nvidia_h100_80gb_hbm3_3g.40gb", PerNode: 8}, {Type: "nvidia_h100_80gb_hbm3_1g.10gb", PerNode: 16}}},
-				{Nodes: 4, Cpus: 96, MemMB: 507000, Gpus: []NodeGpu{{Type: "mi300a", PerNode: 4}}},
+				{Nodes: 4, Cpus: 96, MemMB: 507000, Gpus: []model.NodeGpu{{Type: "mi300a", PerNode: 4}}},
 			}},
-		{Partition: "retired", State: "down", MaxTime: time.Hour, MaxNodes: 4, Nodes: 3, NodeTypes: []NodeType{{Nodes: 3, Cpus: 8, MemMB: 1000}}},
+		{Partition: "retired", State: "down", MaxTime: time.Hour, MaxNodes: 4, Nodes: 3, NodeTypes: []model.NodeType{{Nodes: 3, Cpus: 8, MemMB: 1000}}},
 	}
 	limits[2].Nodes = 15
 
@@ -46,9 +47,9 @@ retired            down       3     8  1000M  01:00:00         4  -
 
 // Node types whose memory is within 10% share a row, at the smallest size with a +.
 func TestPartitionTableMergesMemoryClasses(t *testing.T) {
-	gpu := []NodeGpu{{Type: "t4", PerNode: 2}}
-	limits := []ResourceLimits{
-		{Partition: "a", State: "up", NodeTypes: []NodeType{
+	gpu := []model.NodeGpu{{Type: "t4", PerNode: 2}}
+	limits := []model.ResourceLimits{
+		{Partition: "a", State: "up", NodeTypes: []model.NodeType{
 			{Nodes: 1, Cpus: 64, MemMB: 524072},
 			{Nodes: 1, Cpus: 64, MemMB: 523547},
 			{Nodes: 203, Cpus: 192, MemMB: 766000},
@@ -72,9 +73,9 @@ a          up         4    64  511G+        -  -
 
 // Without avail the table has no AVAIL column, and a down partition is not marked.
 func TestPartitionTableWithoutAvail(t *testing.T) {
-	limits := []ResourceLimits{
-		{Partition: "a", State: "up", MaxTime: time.Hour, NodeTypes: []NodeType{{Nodes: 2, Cpus: 8, MemMB: 16384}}},
-		{Partition: "b", State: "down", TimeUnlimited: true, NodeTypes: []NodeType{{Nodes: 2, Cpus: 8, MemMB: 16384}}},
+	limits := []model.ResourceLimits{
+		{Partition: "a", State: "up", MaxTime: time.Hour, NodeTypes: []model.NodeType{{Nodes: 2, Cpus: 8, MemMB: 16384}}},
+		{Partition: "b", State: "down", TimeUnlimited: true, NodeTypes: []model.NodeType{{Nodes: 2, Cpus: 8, MemMB: 16384}}},
 	}
 	var out bytes.Buffer
 	WritePartitionTable(&out, limits, nil, false)
@@ -93,10 +94,10 @@ b              2     8  16G       inf  -
 // A table whose partitions have no node cap leaves the MAXNODES column out.
 // An unlimited time is "inf", and a time the scheduler does not report is "-".
 func TestPartitionTableWithoutNodeCap(t *testing.T) {
-	limits := []ResourceLimits{
-		{Partition: "a", State: "up", MaxTime: time.Hour, NodeTypes: []NodeType{{Nodes: 2, Cpus: 8, MemMB: 16384}}},
-		{Partition: "b", State: "up", TimeUnlimited: true, NodeTypes: []NodeType{{Nodes: 2, Cpus: 8, MemMB: 16384}}},
-		{Partition: "c", State: "up", NodeTypes: []NodeType{{Nodes: 2, Cpus: 8, MemMB: 16384}}},
+	limits := []model.ResourceLimits{
+		{Partition: "a", State: "up", MaxTime: time.Hour, NodeTypes: []model.NodeType{{Nodes: 2, Cpus: 8, MemMB: 16384}}},
+		{Partition: "b", State: "up", TimeUnlimited: true, NodeTypes: []model.NodeType{{Nodes: 2, Cpus: 8, MemMB: 16384}}},
+		{Partition: "c", State: "up", NodeTypes: []model.NodeType{{Nodes: 2, Cpus: 8, MemMB: 16384}}},
 	}
 	var out bytes.Buffer
 	WritePartitionTable(&out, limits, nil, true)
@@ -112,12 +113,12 @@ c          up         2     8  16G         -  -
 
 func TestPartitionTableIdleFigures(t *testing.T) {
 	n := func(v int) *int { return &v }
-	limits := []ResourceLimits{
-		{Partition: "a", State: "up", NodeTypes: []NodeType{
+	limits := []model.ResourceLimits{
+		{Partition: "a", State: "up", NodeTypes: []model.NodeType{
 			{Nodes: 20, NodesIdle: n(3), Cpus: 64, CpusIdle: n(412), CpusTotal: n(1280), MemMB: 262144},
 			{Nodes: 4, NodesIdle: n(0), Cpus: 32, CpusIdle: n(0), CpusTotal: n(128), MemMB: 524288},
 		}},
-		{Partition: "b", State: "up", NodeTypes: []NodeType{{Nodes: 2, Cpus: 8, MemMB: 16384}}},
+		{Partition: "b", State: "up", NodeTypes: []model.NodeType{{Nodes: 2, Cpus: 8, MemMB: 16384}}},
 	}
 	var out bytes.Buffer
 	WritePartitionTable(&out, limits, nil, true)
@@ -133,7 +134,7 @@ b          up         2         -     8   16G        -  -
 
 // A scheduler that reports no idle figures keeps plain NODES and has no IDLECPUS.
 func TestPartitionTableWithoutIdleFigures(t *testing.T) {
-	limits := []ResourceLimits{{Partition: "a", State: "up", NodeTypes: []NodeType{{Nodes: 2, Cpus: 8, MemMB: 16384}}}}
+	limits := []model.ResourceLimits{{Partition: "a", State: "up", NodeTypes: []model.NodeType{{Nodes: 2, Cpus: 8, MemMB: 16384}}}}
 	var out bytes.Buffer
 	WritePartitionTable(&out, limits, nil, true)
 	want := `PARTITION  AVAIL  NODES  CPUS  MEM  MAXTIME  GPUS
@@ -146,10 +147,10 @@ a          up         2     8  16G        -  -
 
 func TestPartitionTableShowsIdleGpus(t *testing.T) {
 	n := func(v int) *int { return &v }
-	limits := []ResourceLimits{
-		{Partition: "g", State: "up", NodeTypes: []NodeType{
-			{Nodes: 4, Cpus: 112, MemMB: 2048000, Gpus: []NodeGpu{{Type: "h100", PerNode: 8, Idle: n(6)}}},
-			{Nodes: 2, Cpus: 96, MemMB: 507000, Gpus: []NodeGpu{{Type: "mig3", PerNode: 8, Idle: n(0)}, {Type: "mig1", PerNode: 16}}},
+	limits := []model.ResourceLimits{
+		{Partition: "g", State: "up", NodeTypes: []model.NodeType{
+			{Nodes: 4, Cpus: 112, MemMB: 2048000, Gpus: []model.NodeGpu{{Type: "h100", PerNode: 8, Idle: n(6)}}},
+			{Nodes: 2, Cpus: 96, MemMB: 507000, Gpus: []model.NodeGpu{{Type: "mig3", PerNode: 8, Idle: n(0)}, {Type: "mig1", PerNode: 16}}},
 		}},
 	}
 	var out bytes.Buffer
@@ -165,10 +166,10 @@ func TestPartitionTableShowsIdleGpus(t *testing.T) {
 // Joining node types adds their idle GPUs, and leaves the exact types the JSON reports unchanged.
 func TestMergeMemoryClassesSumsIdleGpusWithoutChangingItsInput(t *testing.T) {
 	n := func(v int) *int { return &v }
-	types := []NodeType{
-		{Nodes: 1, Cpus: 64, MemMB: 524072, Gpus: []NodeGpu{{Type: "t4", PerNode: 2, Idle: n(1)}}},
-		{Nodes: 1, Cpus: 64, MemMB: 523547, Gpus: []NodeGpu{{Type: "t4", PerNode: 2, Idle: n(2)}}},
-		{Nodes: 1, Cpus: 64, MemMB: 524000, Gpus: []NodeGpu{{Type: "t4", PerNode: 2}}},
+	types := []model.NodeType{
+		{Nodes: 1, Cpus: 64, MemMB: 524072, Gpus: []model.NodeGpu{{Type: "t4", PerNode: 2, Idle: n(1)}}},
+		{Nodes: 1, Cpus: 64, MemMB: 523547, Gpus: []model.NodeGpu{{Type: "t4", PerNode: 2, Idle: n(2)}}},
+		{Nodes: 1, Cpus: 64, MemMB: 524000, Gpus: []model.NodeGpu{{Type: "t4", PerNode: 2}}},
 	}
 	merged := mergeMemoryClasses(types)
 	if len(merged) != 1 || merged[0].Gpus[0].Idle == nil || *merged[0].Gpus[0].Idle != 3 {
@@ -184,8 +185,8 @@ var colorRe = regexp.MustCompile("\x1b\\[[0-9;]*m")
 func stripColor(s string) string { return colorRe.ReplaceAllString(s, "") }
 
 func TestPartitionRowsWithoutNodeTypes(t *testing.T) {
-	l := ResourceLimits{Partition: "q1", Nodes: 0, MaxCpusPerNode: 32, MaxMemMBPerNode: 65536}
-	rows := partitionRows(l, []GpuInfo{{Type: "v100", Total: 4}})
+	l := model.ResourceLimits{Partition: "q1", Nodes: 0, MaxCpusPerNode: 32, MaxMemMBPerNode: 65536}
+	rows := partitionRows(l, []model.GpuInfo{{Type: "v100", Total: 4}})
 	if len(rows) != 1 {
 		t.Fatalf("got %d rows, want 1: %v", len(rows), rows)
 	}
@@ -197,22 +198,22 @@ func TestPartitionRowsWithoutNodeTypes(t *testing.T) {
 	}
 }
 
-func jobTableText(jobs []JobInfo, width int) string {
+func jobTableText(jobs []model.JobInfo, width int) string {
 	var b bytes.Buffer
 	WriteJobTable(&b, jobs, width)
 	return b.String()
 }
 
-func sampleJobs() []JobInfo {
-	return []JobInfo{
-		{ID: "245070", Name: "step04_star", State: JobRunning, Cpus: 16, MemMB: 72 * 1024, Elapsed: 72 * time.Minute, TimeLimit: 24 * time.Hour,
+func sampleJobs() []model.JobInfo {
+	return []model.JobInfo{
+		{ID: model.JobID{Job: "245070"}, Name: "step04_star", State: model.JobRunning, Cpus: 16, MemMB: 72 * 1024, Elapsed: 72 * time.Minute, TimeLimit: 24 * time.Hour,
 			NodeList: []string{"cpu-node-1"}, NodeCount: 1},
-		{ID: "245071", Name: "step04_star", State: JobPending, Cpus: 16, MemMB: 72 * 1024, TimeLimit: 24 * time.Hour, Reason: "Dependency",
-			DependsOn: []JobDependency{{Type: "afterok", JobID: "245069", Failed: true}}},
-		{ID: "245073", Name: "step05_count", State: JobPending, Cpus: 4, MemMB: 16 * 1024, TimeLimit: 4 * time.Hour, Reason: "Dependency",
-			DependsOn: []JobDependency{{Type: "afterok", JobID: "245070"}}},
-		{ID: "245080", ArrayID: "245080", Name: "step05_count", State: JobRunning, Cpus: 4, MemMB: 16 * 1024, TimeLimit: 4 * time.Hour,
-			Tasks: &ArrayTasks{Running: []string{"245080_1", "245080_2", "245080_3"}, Pending: []string{"245080_4", "245080_5"}}},
+		{ID: model.JobID{Job: "245071"}, Name: "step04_star", State: model.JobPending, Cpus: 16, MemMB: 72 * 1024, TimeLimit: 24 * time.Hour, Reason: "Dependency",
+			DependsOn: []model.JobDependency{{Type: "afterok", JobID: "245069", Failed: true}}},
+		{ID: model.JobID{Job: "245073"}, Name: "step05_count", State: model.JobPending, Cpus: 4, MemMB: 16 * 1024, TimeLimit: 4 * time.Hour, Reason: "Dependency",
+			DependsOn: []model.JobDependency{{Type: "afterok", JobID: "245070"}}},
+		{ID: model.JobID{Job: "245080"}, Name: "step05_count", State: model.JobRunning, Cpus: 4, MemMB: 16 * 1024, TimeLimit: 4 * time.Hour,
+			Tasks: &model.ArrayTasks{Running: []model.JobID{{Job: "245080", Task: "245080_1"}, {Job: "245080", Task: "245080_2"}, {Job: "245080", Task: "245080_3"}}, Pending: []model.JobID{{Job: "245080", Task: "245080_4"}, {Job: "245080", Task: "245080_5"}}}},
 	}
 }
 
@@ -234,7 +235,7 @@ func TestJobTableShowsGPUsOnlyWhenAJobHasOne(t *testing.T) {
 	if strings.Contains(jobTableText(jobs, 100), "GPUS") {
 		t.Error("no job has a GPU, so the column must be hidden")
 	}
-	jobs[0].Gpus = []JobGpu{{Type: "h100", Count: 1}}
+	jobs[0].Gpus = []model.JobGpu{{Type: "h100", Count: 1}}
 	got := jobTableText(jobs, 100)
 	if !strings.Contains(got, "GPUS") || !strings.Contains(got, "h100:1") {
 		t.Errorf("a GPU job must show the column:\n%s", got)
@@ -249,7 +250,7 @@ func TestJobTableWithNoJobsIsTheHeader(t *testing.T) {
 }
 
 func TestJobTableCutsNameAndNoteToFit(t *testing.T) {
-	jobs := []JobInfo{{ID: "1", Name: strings.Repeat("n", 60), State: JobPending, Reason: strings.Repeat("r", 40), Cpus: 1, MemMB: 1024, TimeLimit: time.Hour}}
+	jobs := []model.JobInfo{{ID: model.JobID{Job: "1"}, Name: strings.Repeat("n", 60), State: model.JobPending, Reason: strings.Repeat("r", 40), Cpus: 1, MemMB: 1024, TimeLimit: time.Hour}}
 	for _, line := range strings.Split(strings.TrimRight(jobTableText(jobs, 80), "\n"), "\n") {
 		if n := len([]rune(line)); n > 80 {
 			t.Errorf("line is %d wide, want at most 80: %q", n, line)
@@ -262,7 +263,7 @@ func TestJobTableCutsNameAndNoteToFit(t *testing.T) {
 }
 
 func TestJobTableKeepsAShortNoteWhole(t *testing.T) {
-	jobs := []JobInfo{{ID: "1", Name: strings.Repeat("n", 90), State: JobPending, Reason: "Priority", Cpus: 1, MemMB: 1024, TimeLimit: time.Hour}}
+	jobs := []model.JobInfo{{ID: model.JobID{Job: "1"}, Name: strings.Repeat("n", 90), State: model.JobPending, Reason: "Priority", Cpus: 1, MemMB: 1024, TimeLimit: time.Hour}}
 	got := jobTableText(jobs, 80)
 	if !strings.Contains(got, "Priority") {
 		t.Errorf("the long name takes the cut, not the short note:\n%s", got)
@@ -272,17 +273,17 @@ func TestJobTableKeepsAShortNoteWhole(t *testing.T) {
 func TestJobNode(t *testing.T) {
 	tests := []struct {
 		name string
-		job  JobInfo
+		job  model.JobInfo
 		want string
 	}{
-		{"one node, domain cut", JobInfo{State: JobRunning, NodeList: []string{"node03.example.org"}}, "node03"},
-		{"several nodes", JobInfo{State: JobRunning, NodeList: []string{"c161", "c162"}}, "2 nodes"},
-		{"one long name is whole", JobInfo{State: JobRunning, NodeList: []string{strings.Repeat("x", 40)}}, strings.Repeat("x", 40)},
-		{"list cut by the scheduler", JobInfo{State: JobRunning, NodeCount: 60}, "60 nodes"},
-		{"pending", JobInfo{State: JobPending}, "-"},
-		{"an ended job keeps its node", JobInfo{State: JobSuccess, NodeList: []string{"c1.example.org"}}, "c1"},
-		{"never had a node", JobInfo{State: JobCancelled}, "-"},
-		{"array", JobInfo{State: JobRunning, Tasks: &ArrayTasks{}, NodeList: []string{"c1"}}, "-"},
+		{"one node, domain cut", model.JobInfo{State: model.JobRunning, NodeList: []string{"node03.example.org"}}, "node03"},
+		{"several nodes", model.JobInfo{State: model.JobRunning, NodeList: []string{"c161", "c162"}}, "2 nodes"},
+		{"one long name is whole", model.JobInfo{State: model.JobRunning, NodeList: []string{strings.Repeat("x", 40)}}, strings.Repeat("x", 40)},
+		{"list cut by the scheduler", model.JobInfo{State: model.JobRunning, NodeCount: 60}, "60 nodes"},
+		{"pending", model.JobInfo{State: model.JobPending}, "-"},
+		{"an ended job keeps its node", model.JobInfo{State: model.JobSuccess, NodeList: []string{"c1.example.org"}}, "c1"},
+		{"never had a node", model.JobInfo{State: model.JobCancelled}, "-"},
+		{"array", model.JobInfo{State: model.JobRunning, Tasks: &model.ArrayTasks{}, NodeList: []string{"c1"}}, "-"},
 	}
 	for _, tt := range tests {
 		if got := jobNode(tt.job); got != tt.want {
@@ -294,17 +295,17 @@ func TestJobNode(t *testing.T) {
 func TestJobTime(t *testing.T) {
 	tests := []struct {
 		name string
-		job  JobInfo
+		job  model.JobInfo
 		want string
 	}{
-		{"pending shows the limit", JobInfo{State: JobPending, TimeLimit: 24 * time.Hour}, "24:00:00"},
-		{"running shows elapsed over limit", JobInfo{State: JobRunning, Elapsed: 3*time.Hour + 10*time.Minute + 59*time.Second, TimeLimit: 12 * time.Hour}, "03:10:59/12:00:00"},
-		{"hours do not wrap", JobInfo{State: JobPending, TimeLimit: 72 * time.Hour}, "72:00:00"},
-		{"unlimited", JobInfo{State: JobRunning, Elapsed: time.Hour, TimeUnlimited: true}, "01:00:00/inf"},
-		{"not set", JobInfo{State: JobPending}, "-"},
-		{"an ended job shows its elapsed time", JobInfo{State: JobSuccess, Elapsed: 48*time.Minute + 6*time.Second, TimeLimit: time.Hour}, "00:48:06"},
-		{"an ended job that never ran", JobInfo{State: JobCancelled, TimeLimit: time.Hour}, "-"},
-		{"an array shows its limit only", JobInfo{State: JobRunning, Elapsed: time.Hour, TimeLimit: 4 * time.Hour, Tasks: &ArrayTasks{}}, "04:00:00"},
+		{"pending shows the limit", model.JobInfo{State: model.JobPending, TimeLimit: 24 * time.Hour}, "24:00:00"},
+		{"running shows elapsed over limit", model.JobInfo{State: model.JobRunning, Elapsed: 3*time.Hour + 10*time.Minute + 59*time.Second, TimeLimit: 12 * time.Hour}, "03:10:59/12:00:00"},
+		{"hours do not wrap", model.JobInfo{State: model.JobPending, TimeLimit: 72 * time.Hour}, "72:00:00"},
+		{"unlimited", model.JobInfo{State: model.JobRunning, Elapsed: time.Hour, TimeUnlimited: true}, "01:00:00/inf"},
+		{"not set", model.JobInfo{State: model.JobPending}, "-"},
+		{"an ended job shows its elapsed time", model.JobInfo{State: model.JobSuccess, Elapsed: 48*time.Minute + 6*time.Second, TimeLimit: time.Hour}, "00:48:06"},
+		{"an ended job that never ran", model.JobInfo{State: model.JobCancelled, TimeLimit: time.Hour}, "-"},
+		{"an array shows its limit only", model.JobInfo{State: model.JobRunning, Elapsed: time.Hour, TimeLimit: 4 * time.Hour, Tasks: &model.ArrayTasks{}}, "04:00:00"},
 	}
 	for _, tt := range tests {
 		if got := jobTime(tt.job); got != tt.want {
@@ -316,35 +317,39 @@ func TestJobTime(t *testing.T) {
 func TestJobNote(t *testing.T) {
 	tests := []struct {
 		name string
-		job  JobInfo
+		job  model.JobInfo
 		want string
 	}{
-		{"reason", JobInfo{State: JobPending, Reason: "QOSMaxJobsPerUserLimit"}, "QOSMaxJobsPerUserLimit"},
-		{"running has no note", JobInfo{State: JobRunning, Reason: "None"}, ""},
-		{"suspended", JobInfo{State: JobRunning, Suspended: true}, "suspended"},
-		{"afterok", JobInfo{State: JobPending, DependsOn: []JobDependency{{Type: "afterok", JobID: "5"}}}, "after 5"},
-		{"afternotok", JobInfo{State: JobPending, DependsOn: []JobDependency{{Type: "afternotok", JobID: "5"}}}, "afternotok 5"},
-		{"afterany", JobInfo{State: JobPending, DependsOn: []JobDependency{{Type: "afterany", JobID: "5"}}}, "afterany 5"},
-		{"singleton", JobInfo{State: JobPending, DependsOn: []JobDependency{{Type: "singleton"}}}, "singleton"},
-		{"two open parents", JobInfo{State: JobPending, DependsOn: []JobDependency{{Type: "afterok", JobID: "5"}, {Type: "afterok", JobID: "6"}}}, "after 5 +1"},
-		{"a failed parent comes first", JobInfo{State: JobPending, DependsOn: []JobDependency{{Type: "afterok", JobID: "5"}, {Type: "afterok", JobID: "6", Failed: true}}}, "dep failed 6"},
-		{"met dependency leaves the reason", JobInfo{State: JobPending, Reason: "Priority", DependsOn: []JobDependency{{Type: "afterok", JobID: "5", Satisfied: true}}}, "Priority"},
-		{"array with only running tasks", JobInfo{State: JobRunning, Tasks: &ArrayTasks{Running: []string{"1_1"}}}, "1 running"},
-		{"failed with an exit code", JobInfo{State: JobFailed, Failure: FailureNonzeroExit, ExitCode: intp(3)}, "exit 3"},
-		{"failed by the scheduler", JobInfo{State: JobFailed, Failure: FailureOutOfMemory}, "out_of_memory"},
-		{"cancelled child of a failed parent", JobInfo{State: JobCancelled, DependsOn: []JobDependency{{Type: "afterok", JobID: "5", Failed: true}}}, "dep failed 5"},
-		{"success", JobInfo{State: JobSuccess, Reason: "None"}, ""},
-		{"ended array", JobInfo{State: JobFailed, Tasks: &ArrayTasks{Success: []string{"a", "b"}, Failed: []string{"c"}}}, "2 success, 1 failed"},
-		{"fixed ranks per node", JobInfo{State: JobRunning, NodeCount: 2, Ranks: 8, RanksPerNode: 4, CpusPerRank: 2}, "2n x 4r x 2c"},
-		{"ranks the scheduler placed", JobInfo{State: JobRunning, NodeCount: 2, Ranks: 8, CpusPerRank: 2}, "8r x 2c"},
-		{"layout comes before the reason", JobInfo{State: JobPending, Reason: "Resources", NodeCount: 2, Ranks: 8, RanksPerNode: 4, CpusPerRank: 2}, "2n x 4r x 2c, Resources"},
-		{"a job of one rank has no layout", JobInfo{State: JobRunning, NodeCount: 2, Ranks: 0}, ""},
-		{"an array has no layout", JobInfo{State: JobRunning, Ranks: 4, Tasks: &ArrayTasks{Running: []string{"a"}}}, "1 running"},
-		{"array with only pending tasks", JobInfo{State: JobPending, Tasks: &ArrayTasks{Pending: []string{"1_1", "1_2"}}}, "2 pending"},
-		{"array waiting on a parent", JobInfo{State: JobPending, Tasks: &ArrayTasks{Pending: []string{"2_1", "2_2"}},
-			DependsOn: []JobDependency{{Type: "afterok", JobID: "1_*"}}}, "2 pending, after 1_*"},
-		{"array whose parent is met", JobInfo{State: JobPending, Tasks: &ArrayTasks{Pending: []string{"2_1"}},
-			DependsOn: []JobDependency{{Type: "afterok", JobID: "1_*", Satisfied: true}}}, "1 pending"},
+		{"reason", model.JobInfo{State: model.JobPending, Reason: "QOSMaxJobsPerUserLimit"}, "QOSMaxJobsPerUserLimit"},
+		{"running has no note", model.JobInfo{State: model.JobRunning, Reason: "None"}, ""},
+		{"held", model.JobInfo{State: model.JobHeld, Reason: "JobHeldUser", DependsOn: []model.JobDependency{{Type: "afterok", JobID: "5"}}}, "JobHeldUser"},
+		{"held with a failed parent", model.JobInfo{State: model.JobHeld, Reason: "JobHeldUser", DependsOn: []model.JobDependency{{Type: "afterok", JobID: "5", Failed: true}}}, "dep failed 5"},
+		{"suspended", model.JobInfo{State: model.JobSuspended}, ""},
+		{"afterok", model.JobInfo{State: model.JobPending, DependsOn: []model.JobDependency{{Type: "afterok", JobID: "5"}}}, "after 5"},
+		{"afternotok", model.JobInfo{State: model.JobPending, DependsOn: []model.JobDependency{{Type: "afternotok", JobID: "5"}}}, "afternotok 5"},
+		{"afterany", model.JobInfo{State: model.JobPending, DependsOn: []model.JobDependency{{Type: "afterany", JobID: "5"}}}, "afterany 5"},
+		{"singleton", model.JobInfo{State: model.JobPending, DependsOn: []model.JobDependency{{Type: "singleton"}}}, "singleton"},
+		{"two open parents", model.JobInfo{State: model.JobPending, DependsOn: []model.JobDependency{{Type: "afterok", JobID: "5"}, {Type: "afterok", JobID: "6"}}}, "after 5 +1"},
+		{"a failed parent comes first", model.JobInfo{State: model.JobPending, DependsOn: []model.JobDependency{{Type: "afterok", JobID: "5"}, {Type: "afterok", JobID: "6", Failed: true}}}, "dep failed 6"},
+		{"met dependency leaves the reason", model.JobInfo{State: model.JobPending, Reason: "Priority", DependsOn: []model.JobDependency{{Type: "afterok", JobID: "5", Satisfied: true}}}, "Priority"},
+		{"array with only running tasks", model.JobInfo{State: model.JobRunning, Tasks: &model.ArrayTasks{Running: []model.JobID{{Job: "1", Task: "1_1"}}}}, "1 running"},
+		{"failed with an exit code", model.JobInfo{State: model.JobFailed, Failure: model.FailureNonzeroExit, ExitCode: intp(3)}, "exit 3"},
+		{"ended by a signal", model.JobInfo{State: model.JobFailed, Failure: model.FailureNonzeroExit, ExitSignal: intp(11)}, "signal 11"},
+		{"failed, and only the scheduler's words say why", model.JobInfo{State: model.JobFailed, Reason: "no such file"}, "no such file"},
+		{"failed by the scheduler", model.JobInfo{State: model.JobFailed, Failure: model.FailureOutOfMemory}, "out_of_memory"},
+		{"cancelled child of a failed parent", model.JobInfo{State: model.JobCancelled, DependsOn: []model.JobDependency{{Type: "afterok", JobID: "5", Failed: true}}}, "dep failed 5"},
+		{"success", model.JobInfo{State: model.JobSuccess, Reason: "None"}, ""},
+		{"ended array", model.JobInfo{State: model.JobFailed, Tasks: &model.ArrayTasks{Success: []model.JobID{{Job: "a"}, {Job: "b"}}, Failed: []model.JobID{{Job: "c"}}}}, "2 success, 1 failed"},
+		{"fixed ranks per node", model.JobInfo{State: model.JobRunning, NodeCount: 2, Ranks: 8, RanksPerNode: 4, CpusPerRank: 2}, "2n x 4r x 2c"},
+		{"ranks the scheduler placed", model.JobInfo{State: model.JobRunning, NodeCount: 2, Ranks: 8, CpusPerRank: 2}, "8r x 2c"},
+		{"layout comes before the reason", model.JobInfo{State: model.JobPending, Reason: "Resources", NodeCount: 2, Ranks: 8, RanksPerNode: 4, CpusPerRank: 2}, "2n x 4r x 2c, Resources"},
+		{"a job of one rank has no layout", model.JobInfo{State: model.JobRunning, NodeCount: 2, Ranks: 0}, ""},
+		{"an array has no layout", model.JobInfo{State: model.JobRunning, Ranks: 4, Tasks: &model.ArrayTasks{Running: []model.JobID{{Job: "a"}}}}, "1 running"},
+		{"array with only pending tasks", model.JobInfo{State: model.JobPending, Tasks: &model.ArrayTasks{Pending: []model.JobID{{Job: "1", Task: "1_1"}, {Job: "1", Task: "1_2"}}}}, "2 pending"},
+		{"array waiting on a parent", model.JobInfo{State: model.JobPending, Tasks: &model.ArrayTasks{Pending: []model.JobID{{Job: "2", Task: "2_1"}, {Job: "2", Task: "2_2"}}},
+			DependsOn: []model.JobDependency{{Type: "afterok", JobID: "1_*"}}}, "2 pending, after 1_*"},
+		{"array whose parent is met", model.JobInfo{State: model.JobPending, Tasks: &model.ArrayTasks{Pending: []model.JobID{{Job: "2", Task: "2_1"}}},
+			DependsOn: []model.JobDependency{{Type: "afterok", JobID: "1_*", Satisfied: true}}}, "1 pending"},
 	}
 	for _, tt := range tests {
 		if got := jobNote(tt.job); got != tt.want {
@@ -356,7 +361,7 @@ func TestJobNote(t *testing.T) {
 func TestJobTableColoursOnlyAFailedState(t *testing.T) {
 	was := color.NoColor
 	t.Cleanup(func() { color.NoColor = was })
-	jobs := []JobInfo{{ID: "1", State: JobFailed}, {ID: "2", State: JobCancelled}, {ID: "3", State: JobSuccess}}
+	jobs := []model.JobInfo{{ID: model.JobID{Job: "1"}, State: model.JobFailed}, {ID: model.JobID{Job: "2"}, State: model.JobCancelled}, {ID: model.JobID{Job: "3"}, State: model.JobSuccess}}
 
 	color.NoColor = false
 	lines := strings.Split(strings.TrimRight(jobTableText(jobs, 100), "\n"), "\n")
@@ -374,7 +379,7 @@ func TestJobTableColoursOnlyAFailedState(t *testing.T) {
 func intp(n int) *int { return &n }
 
 func TestJobTableCutsNameAndNoteNoLowerThanTheMinimum(t *testing.T) {
-	jobs := []JobInfo{{ID: "1", Name: strings.Repeat("n", 40), State: JobPending, Reason: strings.Repeat("r", 40), Cpus: 1, MemMB: 1024, TimeLimit: time.Hour}}
+	jobs := []model.JobInfo{{ID: model.JobID{Job: "1"}, Name: strings.Repeat("n", 40), State: model.JobPending, Reason: strings.Repeat("r", 40), Cpus: 1, MemMB: 1024, TimeLimit: time.Hour}}
 	got := jobTableText(jobs, 10)
 	if !strings.Contains(got, strings.Repeat("n", minFlexWidth-1)+"…") || !strings.Contains(got, strings.Repeat("r", minFlexWidth-1)+"…") {
 		t.Errorf("a narrow terminal keeps %d columns for the name and the note:\n%s", minFlexWidth, got)
@@ -382,21 +387,21 @@ func TestJobTableCutsNameAndNoteNoLowerThanTheMinimum(t *testing.T) {
 }
 
 func TestJobTableCutsALongNodeNameOnlyWhenTheTableDoesNotFit(t *testing.T) {
-	job := JobInfo{ID: "1", Name: "n", State: JobRunning, Cpus: 1, MemMB: 1024, TimeLimit: time.Hour,
+	job := model.JobInfo{ID: model.JobID{Job: "1"}, Name: "n", State: model.JobRunning, Cpus: 1, MemMB: 1024, TimeLimit: time.Hour,
 		NodeList: []string{strings.Repeat("x", 30)}}
-	if got := jobTableText([]JobInfo{job}, 100); !strings.Contains(got, strings.Repeat("x", 30)) {
+	if got := jobTableText([]model.JobInfo{job}, 100); !strings.Contains(got, strings.Repeat("x", 30)) {
 		t.Errorf("a wide terminal shows the whole node name:\n%s", got)
 	}
-	got := jobTableText([]JobInfo{job}, 10)
+	got := jobTableText([]model.JobInfo{job}, 10)
 	if !strings.Contains(got, strings.Repeat("x", minNodeWidth-1)+"…") {
 		t.Errorf("a narrow terminal keeps %d columns for the node:\n%s", minNodeWidth, got)
 	}
 }
 
 func TestJobTableWithNoWidthCutsNothing(t *testing.T) {
-	job := JobInfo{ID: "1", Name: strings.Repeat("n", 90), State: JobPending, Reason: strings.Repeat("r", 90),
+	job := model.JobInfo{ID: model.JobID{Job: "1"}, Name: strings.Repeat("n", 90), State: model.JobPending, Reason: strings.Repeat("r", 90),
 		Cpus: 1, MemMB: 1024, TimeLimit: time.Hour}
-	got := jobTableText([]JobInfo{job}, 0)
+	got := jobTableText([]model.JobInfo{job}, 0)
 	if strings.Contains(got, "…") || !strings.Contains(got, strings.Repeat("n", 90)) || !strings.Contains(got, strings.Repeat("r", 90)) {
 		t.Errorf("a table with no width limit shows every value whole:\n%s", got)
 	}

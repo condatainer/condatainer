@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/config"
-	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
 	"github.com/spf13/cobra"
 )
 
@@ -76,7 +76,7 @@ func refuseInsideJob(cmd *cobra.Command) {
 		cmd.SilenceUsage = true
 		ExitWithError("helper commands are not available inside a container")
 	}
-	if scheduler.IsInsideJob() {
+	if jobenv.IsInsideJob() {
 		cmd.SilenceUsage = true
 		ExitWithError("helper commands are not available inside a scheduler job")
 	}

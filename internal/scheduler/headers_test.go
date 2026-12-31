@@ -10,7 +10,10 @@ import (
 	"time"
 
 	"github.com/condatainer/condatainer/internal/notation"
+	"github.com/condatainer/condatainer/internal/scheduler/directive"
+	"github.com/condatainer/condatainer/internal/scheduler/htcondor"
 	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 )
 
 // Resource headers with one line each are taken as written, a bare size as GiB and a bare time as hours.
@@ -20,8 +23,74 @@ func TestPlainResources(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := PlainResources(h.Resources)
-	if r.CpusPerTask != 8 || r.MemPerNodeMB != 1536 || r.Time != 36*time.Hour || r.Gpu == nil || r.Gpu.Count != 2 {
+	if r.CpusPerRank != 8 || r.MemPerRankMB != 1536 || r.Time != 36*time.Hour || r.Gpu == nil || r.Gpu.Count != 2 {
 		t.Errorf("resources = %+v", r)
+	}
+}
+
+// The headers of an MPI script give the ranks and the nodes, and the size of one rank.
+func TestRankHeaders(t *testing.T) {
+	withHost(t)
+	for name, tc := range map[string]struct {
+		text string
+		want model.ResourceSpec
+	}{
+		"spread over nodes": {"#NRANK: 7\n#NNODE: 2\n#MEM: 4G\n#GPU: 1\n", model.ResourceSpec{Ranks: 7, Nodes: 2, RanksPerNode: 4, MemPerRankMB: 4096}},
+		"placed freely":     {"#NRANK: 8\n", model.ResourceSpec{Ranks: 8, MemPerRankMB: 2048}},
+		"one rank":          {"#NCPU: 1\n#MEM: 4G\n", model.ResourceSpec{Ranks: 1, Nodes: 1, RanksPerNode: 1, MemPerRankMB: 4096}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			specs, err := readHeaderScript(t, "#!/bin/bash\n"+tc.text)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := *specs.Spec
+			if got.Ranks != tc.want.Ranks || got.Nodes != tc.want.Nodes || got.RanksPerNode != tc.want.RanksPerNode || got.MemPerRankMB != tc.want.MemPerRankMB || got.MemPerNodeMB != 0 {
+				t.Errorf("got %+v, want %+v", got, tc.want)
+			}
+			if got.Gpu != nil && got.Gpu.Per != model.GpuPerRank {
+				t.Errorf("the GPUs are not for each rank: %+v", got.Gpu)
+			}
+		})
+	}
+}
+
+// Every scheduler asks for the memory and the GPUs of each rank, however the ranks fall on the nodes.
+func TestPerRankRequests(t *testing.T) {
+	rs := func(ranks, nodes int) *model.ResourceSpec {
+		rs := &model.ResourceSpec{CpusPerRank: 2, MemPerRankMB: 1000, Gpu: &model.GpuSpec{Count: 1, Per: model.GpuPerRank}}
+		rs.Spread(ranks, nodes)
+		return rs
+	}
+	for _, tc := range []struct {
+		sched        model.SchedulerType
+		ranks, nodes int
+		want         []string
+	}{
+		{model.SchedulerSLURM, 8, 2, []string{"--nodes=2", "--ntasks-per-node=4", "--mem-per-cpu=500mb", "--gpus-per-node=4"}},
+		{model.SchedulerSLURM, 7, 2, []string{"--nodes=2", "--ntasks-per-node=4", "--gpus-per-task=1"}},
+		{model.SchedulerSLURM, 8, 0, []string{"--ntasks=8", "--mem-per-cpu=500mb", "--gpus-per-task=1"}},
+		{model.SchedulerPBS, 8, 2, []string{"select=2:ncpus=8:mpiprocs=4:ompthreads=2:mem=4000mb:ngpus=4"}},
+		{model.SchedulerPBS, 7, 2, []string{"select=1:ncpus=8:mpiprocs=4:ompthreads=2:mem=4000mb:ngpus=4+1:ncpus=6:mpiprocs=3:ompthreads=2:mem=3000mb:ngpus=3"}},
+		{model.SchedulerPBS, 8, 0, []string{"select=8:ncpus=2:mem=1000mb:ngpus=1"}},
+		{model.SchedulerLSF, 8, 2, []string{"span[ptile=4] affinity[core(2)] rusage[mem=4000MB]", `-gpu "num=4"`}},
+		{model.SchedulerLSF, 7, 2, []string{"span[ptile=4]", `-gpu "num=1/task"`}},
+		{model.SchedulerLSF, 8, 0, []string{"-n 8", "rusage[mem=1000MB/task]", `-gpu "num=1/task"`}},
+	} {
+		path, err := writeScript(tc.sched, &model.JobSpec{Name: "j", Command: "true", Specs: &model.ScriptSpecs{Spec: rs(tc.ranks, tc.nodes)}}, t.TempDir())
+		if err != nil {
+			t.Errorf("%s, %d ranks on %d nodes: %v", tc.sched, tc.ranks, tc.nodes, err)
+			continue
+		}
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range tc.want {
+			if !strings.Contains(string(body), want) {
+				t.Errorf("%s, %d ranks on %d nodes: no %q in\n%s", tc.sched, tc.ranks, tc.nodes, want, body)
+			}
+		}
 	}
 }
 
@@ -40,7 +109,7 @@ func withHost(t *testing.T, binaries ...string) {
 	t.Setenv("PATH", dir)
 }
 
-func readHeaderScript(t *testing.T, text string) (*ScriptSpecs, error) {
+func readHeaderScript(t *testing.T, text string) (*model.ScriptSpecs, error) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "job.sh")
 	if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
@@ -72,9 +141,9 @@ func TestScriptSourceOrder(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if specs.HasDirectives != tc.isJob || specs.Spec.CpusPerTask != tc.cpus || specs.Control.Partition != tc.part {
+			if specs.HasDirectives != tc.isJob || specs.Spec.CpusPerRank != tc.cpus || specs.Control.Partition != tc.part {
 				t.Errorf("job=%v cpus=%d partition=%q; want job=%v cpus=%d partition=%q",
-					specs.HasDirectives, specs.Spec.CpusPerTask, specs.Control.Partition, tc.isJob, tc.cpus, tc.part)
+					specs.HasDirectives, specs.Spec.CpusPerRank, specs.Control.Partition, tc.isJob, tc.cpus, tc.part)
 			}
 		})
 	}
@@ -87,7 +156,7 @@ func TestHeaderScriptSpecs(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, c := specs.Spec, specs.Control
-	if s.CpusPerTask != 4 || s.MemPerNodeMB != 8192 || s.Time != 3*time.Hour || s.Gpu == nil || s.Gpu.Count != 2 || s.Nodes != 1 {
+	if s.CpusPerRank != 4 || s.MemPerRankMB != 8192 || s.Time != 3*time.Hour || s.Gpu == nil || s.Gpu.Count != 2 || s.Nodes != 1 {
 		t.Errorf("spec = %+v", s)
 	}
 	if c.JobName != "align" || c.Stdout != "out.log" || c.Stderr != "err.log" || c.Account != "lab" {
@@ -110,7 +179,7 @@ func TestHeadersGiveResourcesBesideANonResourceDirective(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !specs.HasDirectives || specs.Spec == nil || specs.Spec.CpusPerTask != 8 || specs.Spec.MemPerNodeMB != 4096 {
+			if !specs.HasDirectives || specs.Spec == nil || specs.Spec.CpusPerRank != 8 || specs.Spec.MemPerRankMB != 4096 {
 				t.Errorf("directives=%v spec=%+v, want the headers' 8 CPUs and 4G", specs.HasDirectives, specs.Spec)
 			}
 			if !slices.Contains(specs.RemainingFlags, tc.remaining) {
@@ -127,7 +196,7 @@ func TestNonResourceDirectiveAloneKeepsDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !specs.HasDirectives || specs.Spec == nil || specs.Spec.CpusPerTask != GetSpecDefaults().CpusPerTask {
+	if !specs.HasDirectives || specs.Spec == nil || specs.Spec.CpusPerRank != model.GetSpecDefaults().CpusPerRank {
 		t.Errorf("directives=%v spec=%+v, want the defaults", specs.HasDirectives, specs.Spec)
 	}
 }
@@ -139,8 +208,8 @@ func TestJobControlDirectiveDoesNotHideHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if specs.Spec.CpusPerTask != 4 || specs.Control.JobName != "align" || specs.Control.MailUser != "a@b.org" {
-		t.Errorf("cpus=%d control=%+v, want 4 CPUs and the directives' name and mail", specs.Spec.CpusPerTask, specs.Control)
+	if specs.Spec.CpusPerRank != 4 || specs.Control.JobName != "align" || specs.Control.MailUser != "a@b.org" {
+		t.Errorf("cpus=%d control=%+v, want 4 CPUs and the directives' name and mail", specs.Spec.CpusPerRank, specs.Control)
 	}
 }
 
@@ -151,8 +220,8 @@ func TestResourceDirectiveBeatsResourceHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if specs.Spec.CpusPerTask != 2 {
-		t.Errorf("cpus = %d, want the directive's 2", specs.Spec.CpusPerTask)
+	if specs.Spec.CpusPerRank != 2 {
+		t.Errorf("cpus = %d, want the directive's 2", specs.Spec.CpusPerRank)
 	}
 }
 
@@ -172,7 +241,7 @@ func TestJobControlComesFromBothSources(t *testing.T) {
 func TestJobControlNamedTwiceIsRefused(t *testing.T) {
 	withHost(t, "sbatch")
 	_, err := readHeaderScript(t, "#!/bin/bash\n#SBATCH --partition=short\n#NCPU: 4\n#PARTITION: long\n")
-	if !errors.Is(err, ErrInvalidHeader) || !strings.Contains(err.Error(), "#PARTITION on line 4") ||
+	if !errors.Is(err, model.ErrInvalidHeader) || !strings.Contains(err.Error(), "#PARTITION on line 4") ||
 		!strings.Contains(err.Error(), "#SBATCH --partition=short") {
 		t.Fatalf("err = %v, want both lines named", err)
 	}
@@ -185,7 +254,7 @@ func TestUnparsedDirectivesStayUnparsedWithHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !IsUnparsed(specs) {
+	if !model.IsUnparsed(specs) {
 		t.Errorf("spec = %+v, want the directives left unparsed", specs.Spec)
 	}
 }
@@ -220,7 +289,7 @@ func TestRunHeadersChooseByTheBoundSlots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if specs.Spec.MemPerNodeMB != 56<<10 || specs.Control.JobName != "align" {
+	if specs.Spec.MemPerRankMB != 56<<10 || specs.Control.JobName != "align" {
 		t.Errorf("spec = %+v, control = %+v", specs.Spec, specs.Control)
 	}
 	if len(specs.Conditions) != 1 || specs.Conditions[0].Line != 3 || specs.Conditions[0].Because != "genome matched grch38" {
@@ -235,16 +304,16 @@ func TestRunHeadersChooseByTheBoundSlots(t *testing.T) {
 func TestConditionalHeaderBesideNativeResourcesIsRefused(t *testing.T) {
 	text := "#!/bin/bash\n#SBATCH --mem=8G\n#MEM: 56G slot.genome=grch38\n"
 	path := writeJob(t, text)
-	lines, err := readFileLines(path)
+	lines, err := directive.ReadLines(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	parsed, err := parseNativeScript(path, lines, KindOf(SchedulerSLURM))
+	parsed, err := parseNativeScript(path, lines, KindOf(model.SchedulerSLURM))
 	if err != nil || parsed == nil {
 		t.Fatalf("native parse = %v, %v", parsed, err)
 	}
 	_, err = withHeaders(path, lines, parsed, nil, runHeaders(t, text, map[string]string{"genome": "grch38"}))
-	if !errors.Is(err, ErrInvalidHeader) || !strings.Contains(err.Error(), "#MEM on line 3") ||
+	if !errors.Is(err, model.ErrInvalidHeader) || !strings.Contains(err.Error(), "#MEM on line 3") ||
 		!strings.Contains(err.Error(), "move the resources into the headers") {
 		t.Fatalf("err = %v", err)
 	}
@@ -261,5 +330,16 @@ func TestHasNativeDirectives(t *testing.T) {
 		if got := HasNativeDirectives([]byte(text)); got != want {
 			t.Errorf("%q: %v, want %v", text, got, want)
 		}
+	}
+}
+
+// A shell script has "key = value" lines too, so only a .sub file is read as a submit file.
+func TestHTCondorReadsOnlySubmitFiles(t *testing.T) {
+	lines := []string{"request_cpus = 4", "queue"}
+	if parsed, err := parseNativeScript("job.sh", lines, htcondor.Kind); err != nil || parsed != nil {
+		t.Errorf("job.sh: %+v, %v; want nothing read", parsed, err)
+	}
+	if parsed, err := parseNativeScript("job.sub", lines, htcondor.Kind); err != nil || parsed == nil {
+		t.Errorf("job.sub: %+v, %v; want it read", parsed, err)
 	}
 }

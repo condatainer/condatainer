@@ -185,3 +185,20 @@ func TestParseSizeInput(t *testing.T) {
 		}
 	}
 }
+
+func TestParseFractionalMemoryMB(t *testing.T) {
+	for _, c := range []struct {
+		text, unit string
+		want       int64
+		ok         bool
+	}{
+		{"1.50G", "MB", 1536, true}, {"0.20", "GB", 205, true}, {"300.5 MB", "GB", 301, true}, {"150.00", "MB", 150, true},
+		{"2048K", "MB", 2, true}, {"1T", "MB", 1 << 20, true}, {"0", "MB", 0, true},
+		{"", "MB", 0, false}, {"1.", "MB", 0, false}, {"-1G", "MB", 0, false}, {"1X", "MB", 0, false}, {"99999999999999T", "MB", 0, false},
+	} {
+		got, err := ParseFractionalMemoryMB(c.text, c.unit)
+		if got != c.want || (err == nil) != c.ok {
+			t.Errorf("%q in %s = %d, %v; want %d, ok %v", c.text, c.unit, got, err, c.want, c.ok)
+		}
+	}
+}

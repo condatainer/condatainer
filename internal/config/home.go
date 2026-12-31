@@ -6,13 +6,13 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/jobscript"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // ApplyHomeOverride replaces HOME with home_override, once, after the config layers load.
 //   - An unset $VAR in the value, a relative path, or a directory that cannot be created, warns and leaves HOME alone.
-//   - Job scripts replace HOME the same way (scheduler.JobHome).
+//   - Job scripts replace HOME the same way (jobscript.JobHome).
 //   - The data search paths and build.logs_dir follow the new HOME; build.logs_dir unless it is configured.
 func ApplyHomeOverride() {
 	dir, err := HomeOverrideDir()
@@ -27,7 +27,7 @@ func ApplyHomeOverride() {
 		return
 	}
 	utils.ReplaceHome(dir)
-	scheduler.JobHome = dir
+	jobscript.JobHome = dir
 	GlobalDataPaths = DataPaths{} // search paths are rebuilt against the new HOME
 }
 

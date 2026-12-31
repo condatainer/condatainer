@@ -1,0 +1,241 @@
+---
+title: Snakemake
+description: Run a Snakemake workflow with the overlays a project pins, on one machine or through a scheduler.
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+
+[Snakemake](https://snakemake.readthedocs.io) runs the steps of an analysis in the right order. You write each step as a **rule**, with its input files, its output files and a command. Snakemake runs the rules whose output is missing or out of date.
+
+CondaTainer gives each rule its software. In a [project](project.mdx), every rule uses the exact overlays the project pins, on your machine and on anyone else's.
+
+## Install Snakemake
+
+Install Snakemake in a Conda environment of its own. To submit jobs, add the plugin for your scheduler:
+
+<Tabs syncKey="scheduler">
+  <TabItem label="Slurm">
+    ```bash
+    micromamba create -n snakemake -c conda-forge -c bioconda snakemake-minimal snakemake-executor-plugin-slurm
+    micromamba activate snakemake
+    ```
+  </TabItem>
+  <TabItem label="PBS">
+    ```bash
+    micromamba create -n snakemake -c conda-forge -c bioconda snakemake-minimal snakemake-executor-plugin-cluster-generic
+    micromamba activate snakemake
+    ```
+  </TabItem>
+  <TabItem label="LSF">
+    ```bash
+    micromamba create -n snakemake -c conda-forge -c bioconda snakemake-minimal snakemake-executor-plugin-lsf
+    micromamba activate snakemake
+    ```
+  </TabItem>
+</Tabs>
+
+This environment is more than ten thousand small files. If your cluster limits how many files you may have, see [Keep Snakemake in an Overlay](#keep-snakemake-in-an-overlay).
+
+## Write the Workflow
+
+This example sorts each BAM file in `data/` and counts its reads. It has a script for the first step and a `Snakefile` that holds the rules:
+
+```bash title="src/sort.sh"
+#!/bin/bash
+#DEP: samtools/1.22
+
+samtools sort -@ "$NCPU" -o "$2" "$1"
+```
+
+```python title="Snakefile"
+#!/usr/bin/env snakemake
+#DEP: samtools/1.22
+
+SAMPLES = ["a", "b"]
+
+rule all:
+    input: expand("results/{sample}.txt", sample=SAMPLES)
+
+rule sort:
+    input:
+        bam="data/{sample}.bam",
+        script="src/sort.sh"
+    output: "results/{sample}.sorted.bam"
+    threads: 4
+    resources: mem_mb=4000, runtime=60
+    shell: "condatainer run --no-submit --env NCPU={threads} {input.script} {input.bam} {output}"
+
+rule count:
+    input: "results/{sample}.sorted.bam"
+    output: "results/{sample}.txt"
+    resources: mem_mb=1000, runtime=10
+    shell: "condatainer exec -o samtools/1.22 samtools flagstat {input} > {output}"
+```
+
+There are two ways to run a command in a rule:
+
+| Command | Use it for | Where the overlays are named |
+|---|---|---|
+| `condatainer run` | A step with a script | `#DEP:` lines of the script |
+| `condatainer exec` | A single command | `-o`, and a `#DEP:` line at the top of the `Snakefile` |
+
+In the `sort` rule:
+
+- `script="src/sort.sh"` makes the script an input, so Snakemake runs the rule again after you edit it.
+- `--env NCPU={threads}` gives the script the number of CPUs of the rule, as `$NCPU`.
+- `--no-submit` runs the script right there. Snakemake submits the jobs, so CondaTainer must not submit another.
+
+Set the CPUs, memory and time in the rule: `threads`, `mem_mb` in megabytes, and `runtime` in minutes. They replace the job headers of a script, such as `#NCPU:`.
+
+## Pin the Overlays
+
+Install the overlay, then make the folder a project and lock it:
+
+```bash
+condatainer create samtools/1.22
+condatainer project init
+condatainer project lock
+```
+
+`lock` reads the `#DEP:` lines of the scripts and of the `Snakefile`. It reads the `Snakefile` because its first line is `#!/usr/bin/env snakemake`, so keep that line and write the `#DEP:` lines right under it.
+
+Commit `cnt-lock/` to Git with the `Snakefile` and the scripts.
+
+## Run the Workflow
+
+Start Snakemake in the project folder. First show what it would do:
+
+```bash
+snakemake -n
+```
+
+To run it on the machine you are on, give the number of CPUs it may use:
+
+```bash
+snakemake -c 4
+```
+
+To submit each rule as a job, name the scheduler. `-j` is the most jobs to have at once:
+
+<Tabs syncKey="scheduler">
+  <TabItem label="Slurm">
+    ```bash
+    snakemake -j 10 --executor slurm
+    ```
+  </TabItem>
+  <TabItem label="PBS">
+    ```bash
+    mkdir -p logs
+    snakemake -j 10 --executor cluster-generic --cluster-generic-submit-cmd "qsub -j oe -o logs/ -l select=1:ncpus={threads}:mem={resources.mem_mb}mb -l walltime={resources.runtime}:00"
+    ```
+  </TabItem>
+  <TabItem label="LSF">
+    ```bash
+    # Use a queue and a project name of your cluster
+    snakemake -j 10 --executor lsf --default-resources lsf_queue=normal lsf_project=none
+    ```
+  </TabItem>
+</Tabs>
+
+- Snakemake waits for the jobs, so keep it running. On a login node, start it inside `tmux` or `screen`.
+- When a script fails, its rule fails and Snakemake stops.
+
+## Keep Snakemake in an Overlay
+
+An overlay is one file, so Snakemake in an overlay hardly counts toward a limit on files. The `Snakefile` stays the same.
+
+Use the `cluster-generic` plugin here, for every scheduler:
+
+```bash
+condatainer create -n snakemake snakemake-minimal snakemake-executor-plugin-cluster-generic
+```
+
+To run the workflow on the machine you are on:
+
+```bash
+condatainer exec -o snakemake snakemake -c 4
+```
+
+To submit jobs, Snakemake has to reach the scheduler, which is outside its container. [`host-run`](host-run.md) does that. Turn it on for `exec` once:
+
+```bash
+condatainer config set host_run.launch helper exec
+```
+
+To turn it on for one shell only, set a variable instead:
+
+```bash
+export CNT_CONFIG_HOST_RUN_LAUNCH='helper|exec'
+```
+
+A job starts outside the container too, so it needs a job script that opens the overlay again. Save this file in the project folder:
+
+```bash title="jobscript.sh"
+#!/bin/bash
+# properties = {properties}
+
+# PBS starts a job in the home folder, so go to the project folder
+[ -n "$PBS_O_WORKDIR" ] && cd "$PBS_O_WORKDIR"
+
+condatainer exec -o snakemake bash <<'END'
+{exec_job}
+END
+```
+
+Then start the workflow:
+
+<Tabs syncKey="scheduler">
+  <TabItem label="Slurm">
+    ```bash
+    mkdir -p logs
+    condatainer exec -o snakemake snakemake -j 10 --jobscript jobscript.sh --executor cluster-generic --cluster-generic-submit-cmd "condatainer host-run sbatch --parsable -o logs/%j.log -c {threads} --mem={resources.mem_mb}M -t {resources.runtime}"
+    ```
+  </TabItem>
+  <TabItem label="PBS">
+    ```bash
+    mkdir -p logs
+    condatainer exec -o snakemake snakemake -j 10 --jobscript jobscript.sh --executor cluster-generic --cluster-generic-submit-cmd "condatainer host-run qsub -j oe -o logs/ -l select=1:ncpus={threads}:mem={resources.mem_mb}mb -l walltime={resources.runtime}:00"
+    ```
+  </TabItem>
+  <TabItem label="LSF">
+    ```bash
+    mkdir -p logs
+    condatainer exec -o snakemake snakemake -j 10 --jobscript jobscript.sh --executor cluster-generic --cluster-generic-submit-cmd "condatainer host-run bsub -o logs/%J.log -n {threads} -R span[hosts=1] -M {resources.mem_mb}MB -W {resources.runtime}"
+    ```
+  </TabItem>
+</Tabs>
+
+## Run It on Another Machine
+
+Clone the repository, restore the overlays, and start Snakemake:
+
+```bash
+condatainer project restore --no-submit
+condatainer project validate
+snakemake -c 4
+```
+
+- `--no-submit` makes `restore` finish every overlay before it returns, so the workflow starts with all of them in place.
+- `validate` fails if an overlay is missing.
+
+## Troubleshooting
+
+**`condatainer: command not found` in a PBS job**
+
+A PBS job starts a new login shell, which sets `PATH` again. Add CondaTainer to `PATH` in `~/.bashrc`.
+
+**Snakemake keeps waiting after the Slurm jobs have ended**
+
+Snakemake asks Slurm's accounting for the state of a job, and some clusters do not have it. Use `squeue` instead:
+
+```bash
+snakemake -j 10 --executor slurm --slurm-status-command squeue
+```
+
+**`$MEM` is not the memory of the rule**
+
+PBS and LSF do not tell a job how much memory it has. If your script uses `$MEM`, write a `#MEM:` line in it with the same size as the rule's `mem_mb`.
+
+**`MissingOutputException` on a login node**
+
+The rule calls `condatainer run` without `--no-submit`, and the script has a job header. The script went to the scheduler as a job that Snakemake does not follow. Add `--no-submit` to the rule.

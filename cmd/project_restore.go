@@ -383,6 +383,9 @@ func reportRestore(cmd *cobra.Command, report *restore.Report, jsonOutput bool) 
 			line += fmt.Sprintf(" (after %s)", strings.Join(submitted.DependsOn, ", "))
 		}
 		utils.PrintMessage("%s", line)
+		if submitted.Log != "" {
+			utils.PrintMessage("           log: %s", submitted.Log)
+		}
 	}
 	// A cancelled run reports no failure, and has not restored the project.
 	if installed == 1 {

@@ -1,0 +1,1 @@
+#NRANK: 8     ## 8 ranks in the whole job

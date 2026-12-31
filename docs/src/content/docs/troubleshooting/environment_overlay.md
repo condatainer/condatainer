@@ -40,13 +40,12 @@ condatainer helper status             # What is running
 condatainer helper stop code-server   # Stop it by name
 ```
 
-For other jobs, use the commands of your scheduler:
+For other jobs, list them and cancel one by its ID:
 
-| Scheduler | List your jobs | Cancel a job |
-|---|---|---|
-| Slurm | `squeue --me` | `scancel <job_id>` |
-| PBS | `qstat -u $USER` | `qdel <job_id>` |
-| LSF | `bjobs` | `bkill <job_id>` |
+```bash
+condatainer scheduler jobs
+condatainer scheduler cancel <job_id>
+```
 
 For a program on the machine you are on, `lsof` shows its process ID in the `PID` column:
 

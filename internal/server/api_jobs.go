@@ -17,6 +17,7 @@ import (
 	"github.com/condatainer/condatainer/internal/helper"
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 )
 
 // historyCacheTTL bounds how long cachedLoadHistory reuses a read of the history.
@@ -304,7 +305,7 @@ func (s *srv) handleHelperStop(w http.ResponseWriter, r *http.Request, id string
 	}
 	if run == nil {
 		log.Warn("server: stop — history entry not found", "id", id)
-	} else if own, _ := helper.ReadDoneEvent(id); own != nil {
+	} else if own, _ := helper.ReadDoneEvent(id); own != nil && !own.Stopped {
 		log.Debug("server: stop — the helper already ended", "id", id)
 	} else if err := helper.StopRun(s.ctx, run); errors.Is(err, helper.ErrOtherHost) || errors.Is(err, helper.ErrStarting) {
 		http.Error(w, err.Error(), http.StatusConflict)
@@ -394,9 +395,9 @@ type gpuOption struct {
 //   - On Slurm with a default partition, a type is listed once for each partition that has it. A job sent without a partition goes to the default, so the form must show where each type is.
 //   - Elsewhere a type is listed once. A site with no default partition routes jobs itself.
 //   - A scheduler that names no model, as PBS and HTCondor, reports the generic gpu, which is left out: its request is a count.
-func gpuOptionsOf(info *scheduler.ClusterInfo, kind scheduler.SchedulerType) gpuOptions {
+func gpuOptionsOf(info *model.ClusterInfo, kind model.SchedulerType) gpuOptions {
 	out := gpuOptions{GPUs: []gpuOption{}}
-	if kind == scheduler.SchedulerSLURM {
+	if kind == model.SchedulerSLURM {
 		for _, l := range info.Limits {
 			if l.Default {
 				out.DefaultPartition = l.Partition

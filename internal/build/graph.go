@@ -2,7 +2,9 @@ package build
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"strings"
@@ -16,6 +18,9 @@ import (
 	"github.com/condatainer/condatainer/internal/registry"
 	"github.com/condatainer/condatainer/internal/runtime/usage"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
+	"github.com/condatainer/condatainer/internal/scheduler/jobscript"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -29,7 +34,7 @@ type BuildGraph struct {
 	schedulerBuilds []*BuildObject          // Builds to submit via scheduler
 	jobIDs          map[string]string       // Job IDs for scheduler builds (name/version -> job ID)
 	resolved        map[string]string       // each #DEP: as written to the node the plan resolved it to
-	scheduler       scheduler.Client        // Active scheduler (SLURM, PBS, etc.)
+	scheduler       model.Client            // Active scheduler (SLURM, PBS, etc.)
 
 	// Config
 	ctx        context.Context
@@ -77,7 +82,7 @@ func NewBuildGraph(ctx context.Context, buildObjects []*BuildObject, imagesDir s
 
 	// Assign scheduler if job submission is enabled and we're not inside a job
 	if submitJobs {
-		if scheduler.IsInsideJob() {
+		if jobenv.IsInsideJob() {
 			log.Info("Already inside a scheduler job, all builds will run locally", "kind", "note")
 		} else if sched := scheduler.ActiveScheduler(); sched != nil {
 			bg.scheduler = sched
@@ -424,159 +429,180 @@ func (bg *BuildGraph) runLocalStep(ctx context.Context) error {
 	return nil
 }
 
-// runSchedulerStep submits builds that require scheduler
+// runSchedulerStep submits the builds that require the scheduler, as one graph.
+//   - Every build takes its lock before the first one is submitted, so one that is held elsewhere leaves none queued.
+//   - The first refused submission ends the graph. The jobs submitted before it stay.
 func (bg *BuildGraph) runSchedulerStep() error {
 	if bg.scheduler == nil {
 		return nil
 	}
+	log := logging.FromContext(bg.ctx)
 
+	var graph model.Graph
+	jobs := make(map[string]*buildJob)
+	defer func() {
+		for _, job := range jobs {
+			job.drop()
+		}
+	}()
 	for _, obj := range bg.schedulerBuilds {
 		if bg.installedAlready(obj) {
 			continue
 		}
+		name := obj.NameVersion()
 		// Another graph's job builds it, so this one waits for that job.
 		if id := obj.submittedJob(); id != "" {
-			bg.jobIDs[obj.NameVersion()] = id
+			bg.jobIDs[name] = id
 			continue
 		}
-		logging.FromContext(bg.ctx).Debug("processing overlay (scheduler job)", "name", obj.NameVersion())
+		log.Debug("processing overlay (scheduler job)", "name", name)
 
-		// Collect dependency job IDs
-		depIDs := []string{}
+		node := model.Node{Name: name}
 		for _, rawDep := range obj.Dependencies() {
 			dep := bg.nodeName(rawDep)
 			// Absent from the graph means the resolver satisfied it with an
 			// installed version, so there is no job to wait on.
-			if _, inGraph := bg.graph[dep]; !inGraph {
+			depObj, inGraph := bg.graph[dep]
+			if !inGraph {
 				continue
 			}
-			if jobID, exists := bg.jobIDs[dep]; exists {
-				// Dependency was submitted as a scheduler job
-				depIDs = append(depIDs, jobID)
-			} else {
-				// Check if dependency is already installed
-				depObj, exists := bg.graph[dep]
-				if !exists || !depObj.IsInstalled() {
-					// Dependency should either be installed or have a job ID
-					return fmt.Errorf("dependency %s for %s is not installed and was not submitted via scheduler",
-						dep, obj.NameVersion())
-				}
-				// Dependency is installed, no need to add to depIDs
+			if id, submitted := bg.jobIDs[dep]; submitted {
+				node.AfterJobs = append(node.AfterJobs, id)
+			} else if jobs[dep] != nil {
+				node.After = append(node.After, dep)
+			} else if !depObj.IsInstalled() {
+				return fmt.Errorf("dependency %s for %s is not installed and was not submitted via scheduler", dep, name)
 			}
 		}
 
-		// Submit scheduler job
-		jobID, err := bg.submitJob(obj, depIDs)
+		job, err := bg.prepareJob(obj)
 		if err != nil {
-			return fmt.Errorf("failed to submit job for %s: %w", obj.NameVersion(), err)
+			return fmt.Errorf("failed to submit job for %s: %w", name, err)
 		}
-
-		bg.jobIDs[obj.NameVersion()] = jobID
+		jobs[name] = job
+		node.Script = func() (string, error) { return bg.writeJobScript(job) }
+		graph.Jobs = append(graph.Jobs, node)
 	}
-	return nil
+
+	return model.SubmitGraph(bg.ctx, bg.scheduler, graph, func(node model.Node, id model.JobID, err error) error {
+		if errors.Is(err, model.ErrJobIDUnknown) {
+			return fmt.Errorf("%s: %w", node.Name, err)
+		}
+		if err != nil {
+			return fmt.Errorf("failed to submit job for %s: %w", node.Name, err)
+		}
+		logs := jobs[node.Name].log
+		jobs[node.Name].submitted(id.String())
+		delete(jobs, node.Name)
+		bg.jobIDs[node.Name] = id.String()
+		log.Info(fmt.Sprintf("Submitted %s as %s job %s", node.Name, bg.scheduler.Kind().Type, id))
+		log.Info("  Log: " + logs)
+		return nil
+	})
 }
 
-// submitJob creates and submits a scheduler job for the build, provisioning
-// micromamba first when the build needs it.
-func (bg *BuildGraph) submitJob(obj *BuildObject, depIDs []string) (string, error) {
-	log := logging.FromContext(bg.ctx)
-	log.Debug("submitting scheduler job", "type", bg.scheduler.Kind().Type, "name", obj.NameVersion(), "deps", depIDs)
+// buildJob is a build that holds its lock until its job is submitted or it is dropped.
+type buildJob struct {
+	obj  *BuildObject
+	lock BuildLockInfo
+	log  string    // where the job logs, once its script is written
+	hold io.Closer // letting go hands the lock to the job, which the scheduler then answers for
+}
 
+// submitted writes the ID of the job into the lock and lets go of it.
+func (j *buildJob) submitted(id string) {
+	j.lock.JobID = id
+	_ = overwriteBuildLockFile(j.obj.LockPath(), j.lock) // best-effort; the lock is held
+	submittedJobs.Store(j.obj.tgt.Lock, id)
+	j.obj.Cleanup(false) //nolint:errcheck
+	j.hold.Close()       //nolint:errcheck
+}
+
+// drop gives up the lock of a build that no job was submitted for.
+func (j *buildJob) drop() {
+	os.Remove(j.obj.LockPath()) //nolint:errcheck
+	j.obj.Cleanup(true)         //nolint:errcheck
+	j.hold.Close()              //nolint:errcheck
+}
+
+// prepareJob takes the lock of a build, provisioning micromamba first when the
+// build needs it. The lock has no job ID yet.
+func (bg *BuildGraph) prepareJob(obj *BuildObject) (*buildJob, error) {
 	// The job runs the build on a compute node, which may have no outbound
 	// access, so the toolchain is provisioned here on the submitting host.
 	if obj.BuildType() != BuildTypeDef {
 		if err := ensureMicromamba(bg.ctx); err != nil {
-			return "", err
+			return nil, err
 		}
 	}
 
-	// Acquire lock before submitting to prevent duplicate scheduler submissions.
-	// The lock is created with an empty job_id and updated after Submit() returns.
-	lockPath := obj.LockPath()
-	pendingLock := BuildLockInfo{
+	job := &buildJob{obj: obj, lock: BuildLockInfo{
 		Runner:    string(bg.scheduler.Kind().Type), // e.g. "slurm", "pbs", "lsf", "htcondor"
 		Node:      hostname(),
 		PID:       os.Getpid(),
 		CreatedAt: time.Now().Format(time.RFC3339),
-	}
+	}}
 	if err := obj.clearStaleLock(bg.ctx); err != nil {
-		return "", err
+		return nil, err
 	}
-	hold, err := acquireBuildLockFile(lockPath, pendingLock)
+	hold, err := acquireBuildLockFile(obj.LockPath(), job.lock)
 	if err != nil {
 		if os.IsExist(err) {
-			return "", fmt.Errorf("build already queued or running for %s (lock exists at %s)",
-				obj.NameVersion(), lockPath)
+			return nil, fmt.Errorf("build already queued or running for %s (lock exists at %s)",
+				obj.NameVersion(), obj.LockPath())
 		}
-		return "", fmt.Errorf("failed to create build lock for %s: %w", obj.NameVersion(), err)
+		return nil, fmt.Errorf("failed to create build lock for %s: %w", obj.NameVersion(), err)
 	}
-	// Held until submission settles: letting go hands the lock to the job, which
-	// the scheduler then answers for.
-	defer hold.Close() //nolint:errcheck
-	if err := obj.adoptWorkspace(pendingLock); err != nil {
-		os.Remove(lockPath) // release the lock whose workspace could not be adopted
-		return "", err
+	job.hold = hold
+	if err := obj.adoptWorkspace(job.lock); err != nil {
+		job.drop()
+		return nil, err
 	}
+	return job, nil
+}
 
+// writeJobScript writes the job script of a build and returns its path.
+func (bg *BuildGraph) writeJobScript(job *buildJob) (string, error) {
+	obj := job.obj
 	// Get script specs; when build.always_submit forces submission without directives, synthesize empty specs
 	specs := obj.ScriptSpecs()
 	if specs == nil {
 		effRS := EffectiveResourceSpec(nil)
-		specs = &scheduler.ScriptSpecs{Spec: effRS}
+		specs = &model.ScriptSpecs{Spec: effRS}
 	}
 	useSubmitDir(specs)
 	if scheduler.ProxyPerJob(scheduler.ProxyCreate) {
-		specs.ProxyVia = scheduler.LoginNode()
+		specs.ProxyVia = jobscript.LoginNode()
 	}
 
 	SetJobName(specs, obj.NameVersion())
 	SetJobTarget(specs)
+	if err := ApplyShellSettings(bg.scheduler.Kind(), specs); err != nil {
+		return "", err
+	}
 
 	// Create job specification
-	jobSpec := &scheduler.JobSpec{
+	jobSpec := &model.JobSpec{
 		Name:           obj.NameVersion(),
 		Command:        buildSchedulerCreateCommand(obj.jobTarget(), bg.jobFlagsFor(obj), bg.update, obj.StoreOverflow(), config.Global.SkipPrebuilt || obj.prebuilt.choice == prebuiltNone, obj.jobInput(bg.ctx)),
 		Specs:          specs,
-		DepJobIDs:      depIDs,
 		OverrideOutput: true,
-		Metadata: []scheduler.HeaderRow{
+		Metadata: []model.HeaderRow{
 			{Name: "Target", Value: obj.NameVersion()},
 			{Name: "Build Type", Value: obj.BuildType().String()},
 		},
 	}
-
-	// Create batch script
-	scriptPath, err := scheduler.WriteJobScript(bg.scheduler.Kind(), jobSpec, LogsDir())
+	script, err := scheduler.WriteNewJobScript(bg.scheduler.Kind(), jobSpec, LogsDir())
 	if err != nil {
-		os.Remove(lockPath)
 		return "", fmt.Errorf("failed to create batch script: %w", err)
 	}
-
-	// Submit job (build chain always uses afterok)
-	var deps []scheduler.Dependency
-	if len(depIDs) > 0 {
-		deps = []scheduler.Dependency{{Type: scheduler.DependencyAfterOK, JobIDs: depIDs}}
-	}
-	jobID, err := bg.scheduler.Submit(bg.ctx, scriptPath, deps)
-	if err != nil {
-		os.Remove(lockPath) // release lock on submission failure
-		obj.Cleanup(true)   //nolint:errcheck
-		return "", fmt.Errorf("failed to submit job: %w", err)
-	}
-
-	// Update lock with the actual job ID now that we have it.
-	pendingLock.JobID = jobID
-	_ = overwriteBuildLockFile(lockPath, pendingLock) // best-effort; we already hold the lock
-	submittedJobs.Store(obj.tgt.Lock, jobID)
-	obj.Cleanup(false) //nolint:errcheck
-
-	log.Info(fmt.Sprintf("Submitted %s as %s job %s", obj.NameVersion(), bg.scheduler.Kind().Type, jobID))
-	return jobID, nil
+	job.log = specs.Control.AbsStdout()
+	return script, nil
 }
 
 // useSubmitDir starts the job in the directory it was submitted from, unless the recipe names one.
 // A foreground build and a submitted one then start in the same place, whichever scheduler runs the job: PBS otherwise starts a job in $HOME.
-func useSubmitDir(specs *scheduler.ScriptSpecs) {
+func useSubmitDir(specs *model.ScriptSpecs) {
 	if specs.Control.WorkDir != "" {
 		return
 	}

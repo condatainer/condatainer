@@ -6,11 +6,22 @@ import (
 	"strings"
 )
 
-// cntPrefix starts the copy of each resource variable a CondaTainer job script exports.
-const cntPrefix = "CNT_"
+// Resources are the variables with the size of one rank, which scripts and recipes read.
+var Resources = []string{"NCPU", "MEM", "MEM_GB"}
 
-// Resources are the resource variables a CondaTainer job script exports, each also with the CNT_ prefix.
-var Resources = []string{"NNODE", "NRANK", "NCPU", "NRANK_PER_NODE", "MEM", "MEM_GB"}
+// InternalPrefix starts the variables that a CondaTainer job script sets for CondaTainer itself.
+const InternalPrefix = "CNT_JOB_"
+
+// The internal variables of a job. A user's own NCPU or MEM cannot shadow them.
+const (
+	InternalID    = InternalPrefix + "ID"    // the job that the others describe
+	InternalRanks = InternalPrefix + "NRANK" // its ranks
+	InternalCpus  = InternalPrefix + "NCPU"  // the CPUs of one rank
+	InternalMem   = InternalPrefix + "MEM"   // the MB of one rank, not set when it is not known
+)
+
+// Internal are all the internal variables.
+var Internal = []string{InternalID, InternalRanks, InternalCpus, InternalMem}
 
 // Scheduler names the variables of one scheduler's jobs.
 type Scheduler struct {
@@ -46,7 +57,7 @@ var Schedulers = []Scheduler{Slurm, LSF, PBS, HTCondor}
 // Owner names whose a job variable of this name is: "CondaTainer", "the scheduler", or "" for neither.
 //   - A scheduler's names are known by prefix only. The names it sets outside one, such as NCPUS, are never complete, so they are no one's here.
 func Owner(name string) string {
-	if slices.Contains(Resources, strings.TrimPrefix(name, cntPrefix)) {
+	if slices.Contains(Resources, name) || strings.HasPrefix(name, InternalPrefix) {
 		return "CondaTainer"
 	}
 	for _, s := range Schedulers {

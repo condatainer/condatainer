@@ -850,8 +850,8 @@ func runCreateNeededBy(ctx context.Context, args []string) {
 		if jobsOf(graph) == 0 {
 			return
 		}
-		for _, id := range graph.GetJobIDs() {
-			jobs[id] = true
+		for name, id := range graph.GetJobIDs() {
+			jobs[name+" "+id] = true
 		}
 	}
 	for _, f := range plan.Files {

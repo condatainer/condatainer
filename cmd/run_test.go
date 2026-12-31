@@ -19,6 +19,7 @@ import (
 	"github.com/condatainer/condatainer/internal/runtime/runscript"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
 	"github.com/condatainer/condatainer/internal/testenv"
 	"github.com/spf13/cobra"
@@ -26,7 +27,7 @@ import (
 )
 
 // nopScheduler is an active scheduler that is never called.
-type nopScheduler struct{ scheduler.Client }
+type nopScheduler struct{ model.Client }
 
 // setPlace makes the process look like it is in a job, in a container, both or neither.
 // Every job variable of the real environment is cleared first, so a test sets what it needs.
@@ -171,29 +172,29 @@ func TestSubmitDefaultSpecs(t *testing.T) {
 	settingstest.Override(t, "scheduler.mem", "6g")
 	settingstest.Override(t, "scheduler.time", "45m")
 
-	for name, in := range map[string]*scheduler.ScriptSpecs{
+	for name, in := range map[string]*model.ScriptSpecs{
 		"no specs":      nil,
-		"no directives": {Spec: &scheduler.ResourceSpec{CpusPerTask: 1}},
+		"no directives": {Spec: &model.ResourceSpec{CpusPerRank: 1}},
 		"empty specs":   {},
 	} {
 		got := submitDefaultSpecs(in)
-		if !scheduler.HasSchedulerSpecs(got) || got.Spec == nil {
+		if !model.HasSchedulerSpecs(got) || got.Spec == nil {
 			t.Fatalf("%s: %+v is not a job", name, got)
 		}
-		if got.Spec.CpusPerTask != 3 || got.Spec.MemPerNodeMB != 6144 || got.Spec.Time != 45*time.Minute || got.Spec.Nodes != 1 || got.Spec.Ntasks != 1 {
+		if got.Spec.CpusPerRank != 3 || got.Spec.MemPerRankMB != 6144 || got.Spec.Time != 45*time.Minute || got.Spec.Nodes != 1 || got.Spec.Ranks != 1 {
 			t.Errorf("%s: spec = %+v, want 3 CPUs, 6144 MB, 45m on one node", name, got.Spec)
 		}
 	}
 
-	own := &scheduler.ScriptSpecs{HasDirectives: true, Spec: &scheduler.ResourceSpec{CpusPerTask: 8}}
-	if got := submitDefaultSpecs(own); got != own || got.Spec.CpusPerTask != 8 {
+	own := &model.ScriptSpecs{HasDirectives: true, Spec: &model.ResourceSpec{CpusPerRank: 8}}
+	if got := submitDefaultSpecs(own); got != own || got.Spec.CpusPerRank != 8 {
 		t.Errorf("a script with its own resources was changed: %+v", got.Spec)
 	}
 }
 
 // A dependency has something to apply to once the run is submitted, so --submit in a job turns the check on.
 func TestWillSubmitRunInAJob(t *testing.T) {
-	specs := &scheduler.ScriptSpecs{HasDirectives: true}
+	specs := &model.ScriptSpecs{HasDirectives: true}
 	for _, tc := range []struct {
 		name string
 		sub  bool
@@ -215,7 +216,7 @@ func TestWillSubmitRunInAJob(t *testing.T) {
 
 // A run in place gets the allocation of its job. A submitted job is a new job and gets its own resources.
 func TestEffectiveResourceSpecInAJob(t *testing.T) {
-	specs := &scheduler.ScriptSpecs{HasDirectives: true, Spec: &scheduler.ResourceSpec{Ntasks: 4, CpusPerTask: 2}}
+	specs := &model.ScriptSpecs{HasDirectives: true, Spec: &model.ResourceSpec{Ranks: 4, CpusPerRank: 2}}
 	for _, tc := range []struct {
 		name        string
 		sub         bool
@@ -227,12 +228,12 @@ func TestEffectiveResourceSpecInAJob(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			setPlace(t, true, false)
 			setRunSubmit(t, tc.sub)
-			t.Setenv("CNT_NRANK", "1")
+			t.Setenv("CNT_JOB_NRANK", "1")
 			t.Setenv("CNT_JOB_ID", "1")
-			t.Setenv("CNT_NCPU", "4")
+			t.Setenv("CNT_JOB_NCPU", "4")
 			got := effectiveResourceSpec(specs)
-			if got.CpusPerTask != tc.cpus || got.GetNtasks() != tc.ranks {
-				t.Errorf("got %d CPUs, %d ranks; want %d, %d", got.CpusPerTask, got.GetNtasks(), tc.cpus, tc.ranks)
+			if got.CpusPerRank != tc.cpus || got.GetRanks() != tc.ranks {
+				t.Errorf("got %d CPUs, %d ranks; want %d, %d", got.CpusPerRank, got.GetRanks(), tc.cpus, tc.ranks)
 			}
 		})
 	}
@@ -242,10 +243,10 @@ func TestEffectiveResourceSpecInAJob(t *testing.T) {
 func jobEnv(t *testing.T, tasks string) {
 	t.Helper()
 	setPlace(t, true, false)
-	t.Setenv("CNT_NRANK", tasks)
+	t.Setenv("CNT_JOB_NRANK", tasks)
 	t.Setenv("CNT_JOB_ID", "1")
-	t.Setenv("CNT_NCPU", "4")
-	t.Setenv("CNT_MEM", "16384")
+	t.Setenv("CNT_JOB_NCPU", "4")
+	t.Setenv("CNT_JOB_MEM", "16384")
 	t.Setenv("OMP_NUM_THREADS", "")
 }
 
@@ -258,16 +259,16 @@ func envMap(env []string) map[string]string {
 	return m
 }
 
-// A script in a one-task job gets the job's CPUs and memory and no rank variable. An OMP_NUM_THREADS that is set stays.
+// A script in a one-task job gets the job's CPUs and memory and none of the internal variables. An OMP_NUM_THREADS that is set stays.
 func TestResourceEnvInASingleTaskJob(t *testing.T) {
 	jobEnv(t, "1")
-	specs := &scheduler.ScriptSpecs{HasDirectives: true, Spec: &scheduler.ResourceSpec{CpusPerTask: 2, MemPerNodeMB: 1024}}
+	specs := &model.ScriptSpecs{HasDirectives: true, Spec: &model.ResourceSpec{CpusPerRank: 2, MemPerNodeMB: 1024}}
 	for name, env := range map[string][]string{"run": resourceEnvSettings(specs), "run without a parsed spec": liveJobResourceEnvSettings()} {
 		got := envMap(env)
 		if got["NCPU"] != "4" || got["MEM"] != "16384" || got["OMP_NUM_THREADS"] != "4" {
 			t.Errorf("%s: NCPU=%s MEM=%s OMP_NUM_THREADS=%s, want the job's 4, 16384, 4", name, got["NCPU"], got["MEM"], got["OMP_NUM_THREADS"])
 		}
-		for _, k := range []string{"NRANK", "NNODE", "NRANK_PER_NODE", "CNT_NRANK"} {
+		for _, k := range []string{"CNT_JOB_NRANK", "CNT_JOB_NCPU", "CNT_JOB_MEM"} {
 			if _, ok := got[k]; ok {
 				t.Errorf("%s sets %s", name, k)
 			}
@@ -280,26 +281,26 @@ func TestResourceEnvInASingleTaskJob(t *testing.T) {
 	}
 }
 
-// In a job a run sets the job's size every time, so NCPU equals CNT_NCPU. Outside a job the script and the flags decide.
+// In a job a run sets the job's size every time, so NCPU equals CNT_JOB_NCPU. Outside a job the script and the flags decide.
 func TestResourceEnvInAJobIsTheJobs(t *testing.T) {
-	specs := &scheduler.ScriptSpecs{HasDirectives: true, Spec: &scheduler.ResourceSpec{CpusPerTask: 3, MemPerNodeMB: 1024}}
+	specs := &model.ScriptSpecs{HasDirectives: true, Spec: &model.ResourceSpec{CpusPerRank: 3, MemPerNodeMB: 1024}}
 
 	t.Run("a job a job script started", func(t *testing.T) {
-		jobEnv(t, "1")        // CNT_NCPU=4 and CNT_MEM=16384, as the header exports them
+		jobEnv(t, "1")        // CNT_JOB_NCPU=4 and CNT_JOB_MEM=16384, as the header exports them
 		t.Setenv("NCPU", "2") // a value of the caller's own
 		got := envMap(resourceEnvSettings(specs))
-		if got["NCPU"] != "4" || got["CNT_NCPU"] != "4" || got["MEM"] != "16384" || got["MEM_GB"] != "16" {
+		if got["NCPU"] != "4" || got["MEM"] != "16384" || got["MEM_GB"] != "16" {
 			t.Errorf("got %v, want the job's 4 CPUs and 16384 MB over the caller's NCPU=2", got)
 		}
 	})
 
 	t.Run("a shell no job script started", func(t *testing.T) {
 		jobEnv(t, "1")
-		for _, k := range []string{"CNT_NCPU", "CNT_MEM"} {
+		for _, k := range []string{"CNT_JOB_NCPU", "CNT_JOB_MEM"} {
 			t.Setenv(k, "")
 			os.Unsetenv(k) // only the scheduler describes the job
 		}
-		scheduler.SetActiveScheduler(allocationStub{res: &scheduler.ResourceSpec{CpusPerTask: 4, MemPerNodeMB: 16384}})
+		scheduler.SetActiveScheduler(allocationStub{res: &model.ResourceSpec{CpusPerRank: 4, MemPerNodeMB: 16384}})
 		t.Cleanup(scheduler.ClearActiveScheduler)
 
 		got := envMap(resourceEnvSettings(specs))
@@ -320,14 +321,14 @@ func TestResourceEnvInAJobIsTheJobs(t *testing.T) {
 // A job with more than one rank passes through: only an unset OMP_NUM_THREADS is filled, and the script's spec stands.
 func TestResourceEnvInAMultiTaskJob(t *testing.T) {
 	jobEnv(t, "4")
-	specs := &scheduler.ScriptSpecs{HasDirectives: true, Spec: &scheduler.ResourceSpec{Ntasks: 4, CpusPerTask: 2}}
-	for name, env := range map[string][]string{"run": resourceEnvSettings(specs), "run without a parsed spec": resourceEnvSettings(&scheduler.ScriptSpecs{HasDirectives: true})} {
+	specs := &model.ScriptSpecs{HasDirectives: true, Spec: &model.ResourceSpec{Ranks: 4, CpusPerRank: 2}}
+	for name, env := range map[string][]string{"run": resourceEnvSettings(specs), "run without a parsed spec": resourceEnvSettings(&model.ScriptSpecs{HasDirectives: true})} {
 		if got := strings.Join(env, " "); got != "OMP_NUM_THREADS=4" {
 			t.Errorf("%s sets %q, want only OMP_NUM_THREADS=4", name, got)
 		}
 	}
-	if got := effectiveResourceSpec(specs); got.CpusPerTask != 2 || got.GetNtasks() != 4 {
-		t.Errorf("the job was read: %d CPUs, %d ranks; want the script's 2 and 4", got.CpusPerTask, got.GetNtasks())
+	if got := effectiveResourceSpec(specs); got.CpusPerRank != 2 || got.GetRanks() != 4 {
+		t.Errorf("the job was read: %d CPUs, %d ranks; want the script's 2 and 4", got.CpusPerRank, got.GetRanks())
 	}
 
 	t.Setenv("OMP_NUM_THREADS", "8")
@@ -341,7 +342,7 @@ func TestResourceEnvThreadsFlag(t *testing.T) {
 	old := runCPU
 	runCPU = 3
 	t.Cleanup(func() { runCPU = old })
-	specs := &scheduler.ScriptSpecs{HasDirectives: true, Spec: &scheduler.ResourceSpec{CpusPerTask: 3}}
+	specs := &model.ScriptSpecs{HasDirectives: true, Spec: &model.ResourceSpec{CpusPerRank: 3}}
 
 	setPlace(t, false, false)
 	t.Setenv("OMP_NUM_THREADS", "16")
@@ -369,12 +370,12 @@ func TestEffectiveResourceSpecOfAScriptWithNoResources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := effectiveResourceSpec(specs); got.CpusPerTask != 3 || got.GetMemPerTaskMB() != 6144 {
-		t.Errorf("defaults: %d CPUs, %d MB; want the config's 3 and 6144", got.CpusPerTask, got.GetMemPerTaskMB())
+	if got := effectiveResourceSpec(specs); got.CpusPerRank != 3 || got.GetMemPerRankMB() != 6144 {
+		t.Errorf("defaults: %d CPUs, %d MB; want the config's 3 and 6144", got.CpusPerRank, got.GetMemPerRankMB())
 	}
-	specs.Spec.Override(&scheduler.ResourceSpec{CpusPerTask: 8, MemPerCpuMB: 1024})
-	if got := effectiveResourceSpec(specs); got.CpusPerTask != 8 || got.GetMemPerTaskMB() != 8192 {
-		t.Errorf("with -c 8 and -m 8G: %d CPUs, %d MB; want 8 and 8192", got.CpusPerTask, got.GetMemPerTaskMB())
+	specs.Spec.Override(&model.ResourceSpec{CpusPerRank: 8, MemPerCpuMB: 1024})
+	if got := effectiveResourceSpec(specs); got.CpusPerRank != 8 || got.GetMemPerRankMB() != 8192 {
+		t.Errorf("with -c 8 and -m 8G: %d CPUs, %d MB; want 8 and 8192", got.CpusPerRank, got.GetMemPerRankMB())
 	}
 }
 
@@ -433,40 +434,33 @@ func TestParseResourceFlags(t *testing.T) {
 	}
 }
 
-// -m is memory per rank. One rank gets it as the memory of its node, exactly. More ranks get it per CPU.
-func TestResourceFlagsOverride(t *testing.T) {
-	oneRank := &scheduler.ResourceSpec{Nodes: 1, CpusPerTask: 4}
-	fourRanks := &scheduler.ResourceSpec{Ntasks: 4, TasksPerNode: 4, CpusPerTask: 2}
-	mem := resourceFlags{memMB: 5120}
-
-	if got := mem.override(oneRank); got.MemPerNodeMB != 5120 || got.MemPerCpuMB != 0 || got.CpusPerTask != 0 {
-		t.Errorf("-m 5G, one rank: %+v, want 5120 MB for the node and the CPUs left alone", got)
+// --nrank and --nnode change the ranks and the nodes of a script, and -c, -m and -g the size of each rank.
+func TestRankFlags(t *testing.T) {
+	headers := &model.ScriptSpecs{HasDirectives: true, Spec: &model.ResourceSpec{Ranks: 1, Nodes: 2, RanksPerNode: 1, CpusPerRank: 2, MemPerRankMB: 4096, Given: model.Layout{Nodes: true}}}
+	if err := (resourceFlags{}).applyLayout(headers); !errors.Is(err, model.ErrTooManyNodes) {
+		t.Errorf("a #NNODE: 2 with no ranks: err = %v, want %v", err, model.ErrTooManyNodes)
 	}
-	both := resourceFlags{cpus: 6, memMB: 5120}
-	if got := both.override(oneRank); got.MemPerNodeMB != 5120 || got.MemPerCpuMB != 0 || got.CpusPerTask != 6 {
-		t.Errorf("-c 6 -m 5G, one rank: %+v, want exactly 5120 MB whatever -c is", got)
+	f := resourceFlags{ranks: 8, cpus: 4, gpu: &model.GpuSpec{Count: 1, Per: model.GpuPerRank}}
+	if err := f.applyLayout(headers); err != nil {
+		t.Fatal(err)
 	}
-	if got := (resourceFlags{memMB: 4096}).override(fourRanks); got.MemPerCpuMB != 2048 || got.MemPerNodeMB != 0 || got.CpusPerTask != 0 {
-		t.Errorf("-m 4G, four ranks of 2 CPUs: %+v, want 2048 MB per CPU", got)
-	}
-	if got := (resourceFlags{cpus: 8, memMB: 4096}).override(fourRanks); got.MemPerCpuMB != 512 || got.CpusPerTask != 8 {
-		t.Errorf("-c 8 -m 4G, four ranks: %+v, want 512 MB per CPU on 8 CPUs", got)
-	}
-	if got := (resourceFlags{}).override(oneRank); got.MemPerNodeMB != 0 || got.MemPerCpuMB != 0 || got.CpusPerTask != 0 || got.Time != 0 || got.Gpu != nil {
-		t.Errorf("no flags: %+v, want nothing set", got)
+	headers.Spec.Override(f.override())
+	rs := headers.Spec
+	if gpus, _ := rs.GpusPerNode(); rs.Ranks != 8 || rs.Nodes != 2 || rs.GetMemPerRankMB() != 4096 || gpus != 4 {
+		t.Errorf("--nrank 8 -c 4 -g 1: %+v with %d GPUs on a node, want 8 ranks on 2 nodes, 4096 MB each, 4 GPUs", rs, gpus)
 	}
 }
 
 // The memory of a one-rank script is the request, whichever way the script gave its own.
 func TestMemoryFlagReplacesTheScriptsMemory(t *testing.T) {
-	for name, script := range map[string]*scheduler.ResourceSpec{
-		"per node": {Nodes: 1, CpusPerTask: 4, MemPerNodeMB: 2048},
-		"per CPU":  {Nodes: 1, CpusPerTask: 4, MemPerCpuMB: 1024},
+	for name, script := range map[string]*model.ResourceSpec{
+		"per node": {Nodes: 1, CpusPerRank: 4, MemPerNodeMB: 2048},
+		"per CPU":  {Nodes: 1, CpusPerRank: 4, MemPerCpuMB: 1024},
 	} {
 		rs := *script
-		rs.Override(resourceFlags{cpus: 6, memMB: 5120}.override(&rs))
-		if got := rs.GetMemPerTaskMB(); got != 5120 || rs.CpusPerTask != 6 {
-			t.Errorf("%s: %d CPUs, %d MB, want 6 and 5120", name, rs.CpusPerTask, got)
+		rs.Override(resourceFlags{cpus: 6, memMB: 5120}.override())
+		if got := rs.GetMemPerRankMB(); got != 5120 || rs.CpusPerRank != 6 {
+			t.Errorf("%s: %d CPUs, %d MB, want 6 and 5120", name, rs.CpusPerRank, got)
 		}
 	}
 }
@@ -521,12 +515,12 @@ func TestIgnoredRunFlags(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	job := &scheduler.ScriptSpecs{HasDirectives: true, Spec: &scheduler.ResourceSpec{CpusPerTask: 2}}
+	job := &model.ScriptSpecs{HasDirectives: true, Spec: &model.ResourceSpec{CpusPerRank: 2}}
 	for _, tc := range []struct {
 		name   string
 		inJob  bool
 		submit bool
-		specs  *scheduler.ScriptSpecs
+		specs  *model.ScriptSpecs
 		want   []string
 	}{
 		{"a local run", false, false, nil, []string{"--account", "--time"}},
@@ -548,7 +542,7 @@ func TestIgnoredRunFlags(t *testing.T) {
 // htcondorStub is an active scheduler that says it is HTCondor.
 type htcondorStub struct{ nopScheduler }
 
-func (htcondorStub) Kind() *scheduler.Kind { return scheduler.KindOf(scheduler.SchedulerHTCondor) }
+func (htcondorStub) Kind() *model.Kind { return scheduler.KindOf(model.SchedulerHTCondor) }
 
 // An HTCondor job is one slot on one machine, so a submit of more than one rank is refused there and only there.
 func TestRunRefusalsOfMoreThanOneRank(t *testing.T) {
@@ -557,10 +551,10 @@ func TestRunRefusalsOfMoreThanOneRank(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir)
-	specs := &scheduler.ScriptSpecs{HasDirectives: true, Spec: &scheduler.ResourceSpec{Ntasks: 4, CpusPerTask: 2}}
+	specs := &model.ScriptSpecs{HasDirectives: true, Spec: &model.ResourceSpec{Ranks: 4, CpusPerRank: 2}}
 	for _, tc := range []struct {
 		name  string
-		sched scheduler.Client
+		sched model.Client
 		want  []string
 	}{
 		{"HTCondor", htcondorStub{}, []string{"HTCondor runs no job with more than one rank (4 ranks)"}},
@@ -605,7 +599,7 @@ func TestRunRefusesAFlagThatNeedsAJob(t *testing.T) {
 	if got := runRefusals(runscript.Header{}, nil, nil, needsJob); !slices.Equal(got, want) {
 		t.Errorf("a run that stays in place: refusals = %q, want %q", got, want)
 	}
-	job := &scheduler.ScriptSpecs{HasDirectives: true, Spec: &scheduler.ResourceSpec{CpusPerTask: 2}}
+	job := &model.ScriptSpecs{HasDirectives: true, Spec: &model.ResourceSpec{CpusPerRank: 2}}
 	if got := runRefusals(runscript.Header{}, job, nil, needsJob); len(got) != 0 {
 		t.Errorf("a submitted run refused %q", got)
 	}
@@ -639,11 +633,11 @@ func TestDryRunNamesTheLogsOfAJob(t *testing.T) {
 	scheduler.SetActiveScheduler(slurmStub{})
 	t.Chdir(t.TempDir())
 	dir := submitDir()
-	array := &scheduler.ArraySpec{Count: 2, InputFile: "/s.txt"}
+	array := &model.ArraySpec{Count: 2, InputFile: "/s.txt"}
 	for _, tc := range []struct {
 		name           string
 		stdout, stderr string
-		array          *scheduler.ArraySpec
+		array          *model.ArraySpec
 		want           []string
 	}{
 		{"default", "", "", nil, []string{"Stdout:     " + dir + "/a_<timestamp>.log (default)", "Stderr:     " + dir + "/a_<timestamp>.log (default)"}},
@@ -651,7 +645,7 @@ func TestDryRunNamesTheLogsOfAJob(t *testing.T) {
 		{"array", "/l/x.out", "", array, []string{"Logs:       /l/a_<timestamp>_*.log\n"}},
 		{"array with -e", "/l/x.out", "/l/x.err", array, []string{"Stdout:     /l/a_<timestamp>_*.out\n", "Stderr:     /l/a_<timestamp>_*.err\n"}},
 	} {
-		specs := &scheduler.ScriptSpecs{HasDirectives: true, Spec: &scheduler.ResourceSpec{CpusPerTask: 1}}
+		specs := &model.ScriptSpecs{HasDirectives: true, Spec: &model.ResourceSpec{CpusPerRank: 1}}
 		specs.Control.Stdout, specs.Control.Stderr = tc.stdout, tc.stderr
 		out := captureFile(t, &os.Stdout, func() { printDryRunJob("a.sh", specs, tc.array) })
 		for _, want := range tc.want {
@@ -668,13 +662,13 @@ func TestDryRunNamesTheLogsOfAJob(t *testing.T) {
 // slurmStub is an active scheduler that says what it is and reports no job resources.
 type slurmStub struct{ nopScheduler }
 
-func (slurmStub) Kind() *scheduler.Kind {
-	return slurmKind(func() *scheduler.ResourceSpec { return nil })
+func (slurmStub) Kind() *model.Kind {
+	return slurmKind(func() *model.ResourceSpec { return nil })
 }
 
 // slurmKind is SLURM, in a job that was given the resources.
-func slurmKind(resources func() *scheduler.ResourceSpec) *scheduler.Kind {
-	k := *scheduler.KindOf(scheduler.SchedulerSLURM)
+func slurmKind(resources func() *model.ResourceSpec) *model.Kind {
+	k := *scheduler.KindOf(model.SchedulerSLURM)
 	k.Resources = resources
 	return &k
 }
@@ -821,46 +815,21 @@ func TestSubmitThroughHostWithNoRelayIsAnError(t *testing.T) {
 	}
 }
 
-// Two runs of one script in the same second write their job files under two names, base and base-2.
-func TestCreateRunJobScriptTakesTheNextFreeName(t *testing.T) {
-	for _, sched := range []scheduler.SchedulerType{scheduler.SchedulerSLURM, scheduler.SchedulerHTCondor} {
-		t.Run(string(sched), func(t *testing.T) {
-			dir := t.TempDir()
-			var logs []string
-			for _, want := range []string{"job_20261124_043410", "job_20261124_043410-2"} {
-				specs := &scheduler.ScriptSpecs{Spec: &scheduler.ResourceSpec{Nodes: 1, CpusPerTask: 1}}
-				jobSpec := &scheduler.JobSpec{Command: "true", Specs: specs, UniqueName: true}
-				_, name, err := createRunJobScript(func(name string) (string, error) {
-					jobSpec.Name = name
-					return scheduler.WriteJobScript(scheduler.KindOf(sched), jobSpec, dir)
-				}, "job_20261124_043410", &specs.Control)
-				if err != nil || name != want {
-					t.Fatalf("name = %q, %v; want %q", name, err, want)
-				}
-				logs = append(logs, specs.Control.Stdout)
-			}
-			if logs[0] == logs[1] || !strings.HasSuffix(logs[1], "job_20261124_043410-2.log") {
-				t.Errorf("logs = %q", logs)
-			}
-		})
-	}
-}
-
 // A run in a one-task job warns when the job does not report its memory, since MEM is then the script's or the setting's.
 func TestMemoryGuessWarning(t *testing.T) {
-	specs := &scheduler.ScriptSpecs{HasDirectives: true, Spec: &scheduler.ResourceSpec{CpusPerTask: 3, MemPerNodeMB: 1024}}
+	specs := &model.ScriptSpecs{HasDirectives: true, Spec: &model.ResourceSpec{CpusPerRank: 3, MemPerNodeMB: 1024}}
 	for _, tc := range []struct {
 		name string
 		job  bool
 		env  map[string]string
-		res  *scheduler.ResourceSpec // what the scheduler reports
+		res  *model.ResourceSpec // what the scheduler reports
 		want bool
 	}{
 		{"no job", false, nil, nil, false},
-		{"a job a job script started", true, map[string]string{"CNT_JOB_ID": "1", "CNT_NCPU": "4", "CNT_MEM": "16384"}, nil, false},
-		{"a job whose scheduler reports memory", true, nil, &scheduler.ResourceSpec{CpusPerTask: 4, MemPerNodeMB: 8192}, false},
-		{"a job whose scheduler reports no memory", true, nil, &scheduler.ResourceSpec{CpusPerTask: 4}, true},
-		{"a job with more than one rank", true, map[string]string{"CNT_JOB_ID": "1", "CNT_NRANK": "4"}, &scheduler.ResourceSpec{CpusPerTask: 4}, false},
+		{"a job a job script started", true, map[string]string{"CNT_JOB_ID": "1", "CNT_JOB_NCPU": "4", "CNT_JOB_MEM": "16384"}, nil, false},
+		{"a job whose scheduler reports memory", true, nil, &model.ResourceSpec{CpusPerRank: 4, MemPerNodeMB: 8192}, false},
+		{"a job whose scheduler reports no memory", true, nil, &model.ResourceSpec{CpusPerRank: 4}, true},
+		{"a job with more than one rank", true, map[string]string{"CNT_JOB_ID": "1", "CNT_JOB_NRANK": "4"}, &model.ResourceSpec{CpusPerRank: 4}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			setPlace(t, tc.job, false)
@@ -889,7 +858,7 @@ func readRunHeader(t *testing.T, path string) runscript.Header {
 // A submitted run names its script as one word.
 func TestRunJobCommandKeepsTheScriptPathWhole(t *testing.T) {
 	script := "/work/my project (v2)/run;it.sh"
-	command, err := buildMpiRunCommand(script, nil, []string{"a b"}, &scheduler.ScriptSpecs{}, false)
+	command, err := buildMpiRunCommand(script, nil, []string{"a b"}, &model.ScriptSpecs{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -960,7 +929,7 @@ func TestBindVariablesAreCheckedWhereTheRunStarts(t *testing.T) {
 	t.Setenv("CNT_T_UNSET", "")
 	os.Unsetenv("CNT_T_UNSET")
 	header := runscript.Header{Binds: []string{"$CNT_T_UNSET:/ref"}}
-	specs := &scheduler.ScriptSpecs{HasDirectives: true, Spec: &scheduler.ResourceSpec{Ntasks: 1}}
+	specs := &model.ScriptSpecs{HasDirectives: true, Spec: &model.ResourceSpec{Ranks: 1}}
 	previous := runBindPaths
 	t.Cleanup(func() { runBindPaths = previous })
 	runBindPaths = []string{"/x::ro"}
@@ -1058,7 +1027,7 @@ func TestRunDependencies(t *testing.T) {
 		t.Errorf("valid IDs: %v", err)
 	}
 	deps := runDependencies()
-	if len(deps) != 1 || deps[0].Type != scheduler.DependencyAfterOK || !slices.Equal(deps[0].JobIDs, []string{"5", "6", "7[].srv", "8.srv"}) {
+	if len(deps) != 1 || deps[0].Type != model.DependencyAfterOK || !slices.Equal(deps[0].JobIDs, []string{"5", "6", "7[].srv", "8.srv"}) {
 		t.Errorf("dependencies = %+v, want every ID of every flag", deps)
 	}
 	for _, bad := range [][]string{{""}, {"5", ""}, {"5::6"}, {"x"}, {"5[a]"}} {
@@ -1074,7 +1043,7 @@ func TestLogRefusals(t *testing.T) {
 	useScheduler(t)
 	scheduler.SetActiveScheduler(slurmStub{})
 	for path, want := range map[string]int{dir: 1, "new/": 1, filepath.Join(dir, "job.log"): 0, "": 0} {
-		specs := &scheduler.ScriptSpecs{HasDirectives: true}
+		specs := &model.ScriptSpecs{HasDirectives: true}
 		specs.Control.Stdout = path
 		if got := logRefusals(specs); len(got) != want {
 			t.Errorf("stdout %q: refusals = %q, want %d", path, got, want)

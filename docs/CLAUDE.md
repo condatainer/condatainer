@@ -20,7 +20,9 @@
 - Show a command that serves something picking a free port, or taking one with `--port`.
 - Use real tools and data sets as examples, with placeholders for hosts, users and numbers.
 - Keep Get started pages and guides simple: what to run and what happens. Implementation detail, such as file layouts and the paths overlays are mounted at, goes on an advanced page.
-- Short sections, commands first, then one bullet per fact.
+- Group facts by what the reader wants to do, each under its own heading, such as "Ask for a GPU type".
+- Short sections: the command or an example, with a sentence or two of text.
+- Use a bullet list only for items of one kind, such as steps or choices, and keep it short. A list of unrelated facts is split into sections.
 - Wrap a long command over several lines with `\`.
 - Describe the present. When behavior changes, edit the part that is now wrong.
 - Start every section with its content.

@@ -10,7 +10,7 @@ import (
 	"github.com/condatainer/condatainer/internal/helper"
 	"github.com/condatainer/condatainer/internal/helper/helperscript"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
-	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 )
 
 // launchPlan is a plan for a helper with a parameter and a slot, in the directory dir.
@@ -28,7 +28,7 @@ func launchPlan(t *testing.T, dir string) *helper.RunPlan {
 	return &helper.RunPlan{
 		Options: helper.RunOptions{ScriptName: "rstudio", CWD: dir},
 		Header:  h,
-		Spec:    &scheduler.ResourceSpec{CpusPerTask: 4, MemPerNodeMB: 16 * 1024, Time: 12 * time.Hour},
+		Spec:    &model.ResourceSpec{CpusPerRank: 4, MemPerNodeMB: 16 * 1024, Time: 12 * time.Hour},
 	}
 }
 

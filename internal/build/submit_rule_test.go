@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/artifact"
-	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
 	"github.com/condatainer/condatainer/internal/testenv"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -63,12 +63,12 @@ func TestUseSubmitDirKeepsTheRecipesOwnDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	specs := &scheduler.ScriptSpecs{}
+	specs := &model.ScriptSpecs{}
 	useSubmitDir(specs)
 	if specs.Control.WorkDir != wd {
 		t.Errorf("WorkDir = %q, want the working directory %q", specs.Control.WorkDir, wd)
 	}
-	named := &scheduler.ScriptSpecs{}
+	named := &model.ScriptSpecs{}
 	named.Control.WorkDir = "/data/work"
 	useSubmitDir(named)
 	if named.Control.WorkDir != "/data/work" {

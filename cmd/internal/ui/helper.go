@@ -28,6 +28,8 @@ func MonitorHelper(ctx context.Context, id string) error {
 	defer ticker.Stop()
 
 	var msgOffset int64
+	var stopped *helper.DoneState // a done event whose job may run again
+	var asked time.Time           // when the scheduler was last asked about it
 
 	for {
 		select {
@@ -43,6 +45,7 @@ func MonitorHelper(ctx context.Context, id string) error {
 			msgOffset = r.NewOffset
 
 			if r.Start != nil {
+				stopped = nil
 				_ = helper.UpdateHistoryRun(id, func(run *helper.HelperRun) { run.ApplyStart(r.Start) })
 			}
 
@@ -75,6 +78,21 @@ func MonitorHelper(ctx context.Context, id string) error {
 					fmt.Print("\a")
 				}
 				return nil
+			}
+
+			if r.Done != nil && r.Done.Stopped {
+				stopped, r.Done = r.Done, nil
+			}
+			if stopped != nil && time.Since(asked) >= 10*time.Second {
+				asked = time.Now()
+				run := helper.HistoryEntryForID(id)
+				switch {
+				case run == nil || helper.JobOver(ctx, run):
+					r.Done = stopped
+				case run.Status == "pending":
+					stopped = nil
+					utils.PrintMessage("The job is in the queue again.")
+				}
 			}
 
 			if r.Done != nil {

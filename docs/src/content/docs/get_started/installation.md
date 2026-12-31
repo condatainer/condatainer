@@ -10,7 +10,7 @@ description: Install CondaTainer for personal use on Linux.
 - **FUSE**: a kernel feature that lets a normal user mount an image file. It needs `/dev/fuse` to be readable and writable by users, which is the usual default.
 
 :::note
-Slurm is the primary supported [scheduler](../guides/scheduler.mdx). PBS and LSF support is experimental.
+Slurm is the primary supported [scheduler](../guides/scheduler.mdx). PBS, LSF and HTCondor support is experimental.
 :::
 
 ## Install

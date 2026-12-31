@@ -19,6 +19,7 @@ import (
 	"github.com/condatainer/condatainer/internal/helper"
 	internalproxy "github.com/condatainer/condatainer/internal/runtime/proxy"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 )
 
 // origHostKey is the context key for passing the original frontend Host header
@@ -366,9 +367,9 @@ func (r *proxyRegistry) establish(node, connect, jobID, appSocket string) (inter
 // establishExec runs this binary's relay inside running job jobID through the
 // active scheduler; the binary must be readable at the same path on the node.
 func (r *proxyRegistry) establishExec(jobID string) (internalproxy.DialFunc, func(), <-chan struct{}, error) {
-	node, ok := scheduler.ActiveScheduler().(scheduler.NodeExec)
+	node, ok := scheduler.ActiveScheduler().(model.NodeExec)
 	if !ok || jobID == "" {
-		return nil, nil, nil, scheduler.ErrExecUnsupported
+		return nil, nil, nil, model.ErrExecUnsupported
 	}
 	prefix, err := node.JobExecCommand(jobID)
 	if err != nil {
@@ -432,6 +433,13 @@ func (r *proxyRegistry) End(id string) {
 	r.ended[id] = struct{}{}
 	r.mu.Unlock()
 	r.Close(id)
+}
+
+// Restart lets Open serve a helper that ended and runs again.
+func (r *proxyRegistry) Restart(id string) {
+	r.mu.Lock()
+	delete(r.ended, id)
+	r.mu.Unlock()
 }
 
 // CloseAll closes every open proxy, so a shutting-down server leaves no tunnel behind.

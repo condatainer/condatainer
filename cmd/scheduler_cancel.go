@@ -9,6 +9,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/spf13/cobra"
 )
@@ -34,7 +35,8 @@ var schedulerCancelCmd = &cobra.Command{
 	Long: `Cancel your waiting and running jobs, by ID or by search term.
 
 Give IDs or search terms, not both:
-- An ID is a job (245068) or one task of a job array (245068_4).
+- An ID is a job or one task of a job array, as your scheduler prints it.
+- Quote an ID that has brackets, such as '4023[4]'.
 - The ID of a job array cancels all of its tasks.
 - Search terms match the job name. You see the jobs and are asked first.
 
@@ -48,9 +50,9 @@ Give IDs or search terms, not both:
 
 // cancelPick is a job the command picked, and what happened to it. Key is the ID passed to the scheduler.
 type cancelPick struct {
-	job     scheduler.JobInfo
-	key     string
-	outcome scheduler.CancelOutcome
+	job     model.JobInfo
+	key     model.JobID
+	outcome model.CancelOutcome
 	message string
 }
 
@@ -62,15 +64,16 @@ func runSchedulerCancel(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return cancelFailure(cmd, sched, err)
 	}
-	ids, terms, err := splitJobArgs(args, lister.IsJobID)
+	ids, terms, err := splitJobArgs(args, sched.Kind().ParseID)
 	if err != nil {
 		return err
 	}
 
-	listed, err := lister.ListJobs(cmd.Context(), scheduler.ListOptions{Full: schedulerCancelJSON})
+	listed, err := lister.ListJobs(cmd.Context(), model.ListOptions{Full: schedulerCancelJSON})
 	if err != nil {
 		return cancelFailure(cmd, sched, err)
 	}
+	ids = model.ResolveIDs(ids, listed)
 	picks, send := pickToCancel(listed, ids, terms)
 	if len(picks) == 0 {
 		return cancelFailure(cmd, sched, errors.New(noJobs(terms)))
@@ -79,9 +82,9 @@ func runSchedulerCancel(cmd *cobra.Command, args []string) error {
 	out := cmd.OutOrStdout()
 	asks := len(terms) > 0 && !utils.ShouldAnswerYes()
 	if !schedulerCancelJSON {
-		jobs := make([]scheduler.JobInfo, 0, len(picks))
+		jobs := make([]model.JobInfo, 0, len(picks))
 		for _, p := range picks {
-			if p.outcome != scheduler.CancelNotFound {
+			if p.outcome != model.CancelNotFound {
 				jobs = append(jobs, p.job)
 			}
 		}
@@ -100,15 +103,15 @@ func runSchedulerCancel(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	var results []scheduler.CancelResult
+	var results []model.CancelResult
 	var callErr error
 	if len(send) > 0 {
 		results, callErr = sched.Cancel(cmd.Context(), send)
 	}
 	if callErr != nil {
-		results = make([]scheduler.CancelResult, len(send))
+		results = make([]model.CancelResult, len(send))
 		for i, id := range send {
-			results[i] = scheduler.CancelResult{ID: id, Outcome: scheduler.CancelError, Message: callErr.Error()}
+			results[i] = model.CancelResult{ID: id, Outcome: model.CancelError, Message: callErr.Error()}
 		}
 	}
 	for i := range picks {
@@ -131,7 +134,7 @@ func runSchedulerCancel(cmd *cobra.Command, args []string) error {
 	}
 	sent := 0
 	for _, p := range picks {
-		if p.outcome == scheduler.CancelSent {
+		if p.outcome == model.CancelSent {
 			sent++
 		}
 	}
@@ -148,9 +151,9 @@ func runSchedulerCancel(cmd *cobra.Command, args []string) error {
 //   - Named IDs: an ID that is in the listing is sent as the user wrote it, and one that is not is not found
 //     and never sent.
 //   - Search terms: the jobs whose names match, an array as one job.
-func pickToCancel(listed []scheduler.JobInfo, ids, terms []string) (picks []cancelPick, send []string) {
+func pickToCancel(listed []model.JobInfo, ids []model.JobID, terms []string) (picks []cancelPick, send []model.JobID) {
 	chosen := foldArrays(selectJobs(listed, ids, terms), ids, false)
-	scheduler.SortJobs(chosen)
+	model.SortJobs(chosen)
 	if len(ids) == 0 {
 		for _, j := range chosen {
 			picks = append(picks, cancelPick{job: j, key: j.ID})
@@ -159,12 +162,12 @@ func pickToCancel(listed []scheduler.JobInfo, ids, terms []string) (picks []canc
 		return picks, send
 	}
 
-	for _, id := range slices.Compact(slices.Sorted(slices.Values(ids))) {
-		if array, _, isTask := strings.Cut(id, "_"); isTask && slices.Contains(ids, array) {
+	for _, id := range slices.Compact(slices.SortedFunc(slices.Values(ids), model.CompareJobIDs)) {
+		if id.IsTask() && slices.Contains(ids, id.Whole()) {
 			continue // cancelling the array cancels its task
 		}
-		if !slices.ContainsFunc(listed, func(j scheduler.JobInfo) bool { return j.ID == id || j.ArrayID == id }) {
-			picks = append(picks, cancelPick{job: scheduler.JobInfo{ID: id, State: scheduler.JobNotFound}, key: id, outcome: scheduler.CancelNotFound})
+		if !slices.ContainsFunc(listed, func(j model.JobInfo) bool { return id.Covers(j.ID) }) {
+			picks = append(picks, cancelPick{job: model.JobInfo{ID: id, State: model.JobNotFound}, key: id, outcome: model.CancelNotFound})
 			continue
 		}
 		send = append(send, id)
@@ -172,11 +175,11 @@ func pickToCancel(listed []scheduler.JobInfo, ids, terms []string) (picks []canc
 	for _, j := range chosen {
 		key := j.ID
 		if !slices.Contains(ids, key) {
-			key = j.ArrayID
+			key = j.ID.Whole()
 		}
 		picks = append(picks, cancelPick{job: j, key: key})
 	}
-	slices.SortStableFunc(picks, func(a, b cancelPick) int { return scheduler.CompareJobIDs(a.job.ID, b.job.ID) })
+	slices.SortStableFunc(picks, func(a, b cancelPick) int { return model.CompareJobIDs(a.job.ID, b.job.ID) })
 	return picks, send
 }
 
@@ -192,11 +195,11 @@ func printCancelSummary(w io.Writer, picks []cancelPick) {
 	var sent, missing []string
 	for _, p := range picks {
 		switch p.outcome {
-		case scheduler.CancelSent:
-			sent = append(sent, p.key)
-		case scheduler.CancelNotFound:
-			missing = append(missing, p.key)
-		case scheduler.CancelError:
+		case model.CancelSent:
+			sent = append(sent, p.key.String())
+		case model.CancelNotFound:
+			missing = append(missing, p.key.String())
+		case model.CancelError:
 			utils.PrintError("%s: %s", p.key, p.message)
 		}
 	}
@@ -209,14 +212,14 @@ func printCancelSummary(w io.Writer, picks []cancelPick) {
 }
 
 // writeCancelDoc writes the document of a cancel. acted is false for a preview, which has no outcome.
-func writeCancelDoc(cmd *cobra.Command, sched scheduler.Client, picks []cancelPick, acted bool, callErr error) error {
+func writeCancelDoc(cmd *cobra.Command, sched model.Client, picks []cancelPick, acted bool, callErr error) error {
 	doc := &report.Cancel{Scheduler: schedulerRecord(sched, ""), Jobs: report.List[report.CancelJob]{}, Problems: report.List[report.Problem]{}}
 	if callErr != nil {
 		doc.Problems = append(doc.Problems, report.Problem{Message: callErr.Error()})
 	}
 	for _, p := range picks {
 		rec := report.CancelJob{Job: jobRecord(p.job)}
-		if acted || p.outcome == scheduler.CancelNotFound {
+		if acted || p.outcome == model.CancelNotFound {
 			rec.Cancel, rec.Error = string(p.outcome), p.message
 		}
 		doc.Jobs = append(doc.Jobs, rec)
@@ -225,7 +228,7 @@ func writeCancelDoc(cmd *cobra.Command, sched scheduler.Client, picks []cancelPi
 }
 
 // cancelFailure reports a call that could not pick the jobs. A nil sched is none found.
-func cancelFailure(cmd *cobra.Command, sched scheduler.Client, err error) error {
+func cancelFailure(cmd *cobra.Command, sched model.Client, err error) error {
 	return writeFailure(schedulerCancelJSON, err, func() error {
 		return report.Write(cmd.OutOrStdout(), &report.Cancel{Scheduler: schedulerRecord(sched, ""), Jobs: report.List[report.CancelJob]{}, Problems: problemList([]string{err.Error()})})
 	})

@@ -176,6 +176,11 @@ func TestWaitForNamesOnlySubmittedDependencies(t *testing.T) {
 	if len(ids) != 1 || ids[0] != "4001" {
 		t.Fatalf("waitFor = %v, want just the submitted dependency's job", ids)
 	}
+	// Two steps of one HTCondor DAG share its ID.
+	j.ids["report"] = "4001"
+	if ids := j.waitFor(step); len(ids) != 0 {
+		t.Errorf("waitFor = %v for a step in the same job", ids)
+	}
 }
 
 func TestRestoreCommandCarriesThePolicyThatDecidedThePlan(t *testing.T) {

@@ -12,6 +12,8 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/jobscript"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/settings"
 )
 
@@ -118,19 +120,32 @@ func JobAccount() string {
 
 // SetJobTarget points a build job at the configured partition and account.
 // A recipe never names either: it moves between clusters, and the names belong to one.
-func SetJobTarget(specs *scheduler.ScriptSpecs) {
+func SetJobTarget(specs *model.ScriptSpecs) {
 	specs.Control.Partition = JobPartition()
 	specs.Control.Account = JobAccount()
+}
+
+// ApplyShellSettings lays what the submit command reads from the shell over a build job, but its name and log, which are the build's own.
+func ApplyShellSettings(k *model.Kind, specs *model.ScriptSpecs) error {
+	shell, err := scheduler.ShellSettings(k, specs)
+	if err != nil {
+		return err
+	}
+	shell.ApplyTarget(&specs.Control)
+	if specs.Spec != nil {
+		shell.ApplyResources(specs.Spec)
+	}
+	return nil
 }
 
 // jobNamePrefix starts every build job's name, apart from a helper's "cnt-h-".
 const jobNamePrefix = "cnt-b-"
 
 // SetJobName gives a build job the name "cnt-b-" plus the recipe's own #NAME:, or plus the name/version, made valid, when it sets none.
-func SetJobName(specs *scheduler.ScriptSpecs, nameVersion string) {
+func SetJobName(specs *model.ScriptSpecs, nameVersion string) {
 	name := specs.Control.JobName
 	if name == "" {
-		name = scheduler.SanitizeJobName(nameVersion)
+		name = jobscript.SanitizeJobName(nameVersion)
 	}
 	if !strings.HasPrefix(name, jobNamePrefix) {
 		name = jobNamePrefix + name
@@ -158,8 +173,8 @@ func AlwaysSubmit(kind artifact.Type) bool {
 func LogsDir() string { return keyLogsDir.Get() }
 
 // DefaultSpec is the resource request of a build job.
-func DefaultSpec() scheduler.ResourceSpec {
-	return scheduler.ResourceSpec{CpusPerTask: keyNcpu.Get(), MemPerNodeMB: keyMem.Get(), Time: keyTime.Get()}
+func DefaultSpec() model.ResourceSpec {
+	return model.ResourceSpec{CpusPerRank: keyNcpu.Get(), MemPerNodeMB: keyMem.Get(), Time: keyTime.Get()}
 }
 
 // DefaultLogsDir is where build and restore job logs land when build.logs_dir is not set: $SCRATCH/logs when SCRATCH is set, else $HOME/logs.

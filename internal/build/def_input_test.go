@@ -63,7 +63,7 @@ func TestDefinitionReadsItsResources(t *testing.T) {
 			t.Fatalf("writeBuildDef = %q, %v", path, err)
 		}
 		got := readFile(t, path)
-		if !strings.Contains(got, "%post\nexport NNODE=1\n") || !strings.Contains(got, "export NCPU=3\n") {
+		if !strings.Contains(got, "%post\nexport NCPU=3\n") {
 			t.Errorf("definition = %q", got)
 		}
 		script := "/.singularity.d/env/91-cnt-" + strings.ReplaceAll(obj.NameVersion(), "/", "--") + ".sh"

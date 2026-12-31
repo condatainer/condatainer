@@ -10,7 +10,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/report"
 	"github.com/condatainer/condatainer/internal/runtime/hostrun"
-	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/spf13/cobra"
@@ -143,8 +143,8 @@ func TestNoSchedulerHintsHostOnlyWithARelay(t *testing.T) {
 	for _, c := range cases {
 		runInsideContainer = func() bool { return c.container }
 		t.Setenv(hostrun.EnvSock, c.sock)
-		err := noScheduler(scheduler.ErrSchedulerNotFound)
-		if !errors.Is(err, scheduler.ErrSchedulerNotFound) {
+		err := noScheduler(model.ErrSchedulerNotFound)
+		if !errors.Is(err, model.ErrSchedulerNotFound) {
 			t.Errorf("container %v, socket %q: err = %v, want ErrSchedulerNotFound", c.container, c.sock, err)
 		}
 		if got := strings.Contains(err.Error(), "--host"); got != c.hint {
@@ -154,10 +154,10 @@ func TestNoSchedulerHintsHostOnlyWithARelay(t *testing.T) {
 }
 
 // statusScheduler is a scheduler that is only described.
-type statusScheduler struct{ scheduler.Client }
+type statusScheduler struct{ model.Client }
 
-func (statusScheduler) Kind() *scheduler.Kind { return &scheduler.Kind{Type: "FAKE"} }
-func (statusScheduler) Bin() string           { return "/fake/bin/fsub" }
+func (statusScheduler) Kind() *model.Kind { return &model.Kind{Type: "FAKE"} }
+func (statusScheduler) Bin() string       { return "/fake/bin/fsub" }
 
 // clearJobEnv removes the variables that say a process runs inside a scheduled job.
 func clearJobEnv(t *testing.T) {

@@ -42,8 +42,8 @@ func PrintLaunchSpec(w io.Writer, plan *helper.RunPlan, problem error, saved []s
 	}
 
 	if spec := plan.Spec; spec != nil {
-		if spec.CpusPerTask > 0 {
-			add("CPUs", fmt.Sprint(spec.CpusPerTask), "cpu")
+		if spec.CpusPerRank > 0 {
+			add("CPUs", fmt.Sprint(spec.CpusPerRank), "cpu")
 		}
 		if mb := spec.GetMemPerNodeMB(); mb > 0 {
 			add("Memory", units.FormatSizeInput(mb), "mem")

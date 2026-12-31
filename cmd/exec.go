@@ -208,8 +208,8 @@ func jobCpuEnv() []string {
 		return nil
 	}
 	job := scheduler.CurrentJobResources()
-	if job == nil || job.CpusPerTask == 0 {
+	if job == nil || job.CpusPerRank == 0 {
 		return nil
 	}
-	return []string{"NCPU=" + strconv.Itoa(job.CpusPerTask)}
+	return []string{"NCPU=" + strconv.Itoa(job.CpusPerRank)}
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 )
 
 // ErrNoScheduler is returned by StopRun for a scheduled run when no scheduler
@@ -31,12 +32,12 @@ func StopRun(ctx context.Context, r *HelperRun) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	err := scheduler.CancelOne(ctx, sched, r.JobID)
+	err := model.CancelOne(ctx, sched, r.JobID)
 	if err == nil {
 		return nil
 	}
 	// A failed cancel is a success when the scheduler says the job is gone.
-	if state, serr := scheduler.StateOf(ctx, sched, r.JobID); serr == nil && state.Gone() {
+	if state, serr := model.StateOf(ctx, sched, r.JobID); serr == nil && state.Gone() {
 		return nil
 	}
 	return fmt.Errorf("%w: %w", ErrCancelUnconfirmed, err)

@@ -19,7 +19,7 @@ import (
 	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/runtime/container"
-	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
 	"github.com/condatainer/condatainer/internal/testenv"
 )
@@ -342,14 +342,14 @@ func TestBuildEnvTakesTheJobAllocation(t *testing.T) {
 	testenv.ClearJobEnvFor(t)
 	t.Setenv("SLURM_JOB_ID", "1")
 	t.Setenv("CNT_JOB_ID", "1")
-	t.Setenv("CNT_NCPU", "4")
-	t.Setenv("CNT_MEM", "16384")
-	t.Setenv("CNT_NRANK", "1")
-	for name, rs := range map[string]*scheduler.ResourceSpec{
-		"per-node memory": {CpusPerTask: 2, MemPerNodeMB: 3072},
-		"per-CPU memory":  {CpusPerTask: 2, MemPerCpuMB: 1024},
+	t.Setenv("CNT_JOB_NCPU", "4")
+	t.Setenv("CNT_JOB_MEM", "16384")
+	t.Setenv("CNT_JOB_NRANK", "1")
+	for name, rs := range map[string]*model.ResourceSpec{
+		"per-node memory": {CpusPerRank: 2, MemPerNodeMB: 3072},
+		"per-CPU memory":  {CpusPerRank: 2, MemPerCpuMB: 1024},
 	} {
-		env := envMap(t, buildEnv(Spec{}, Options{ScriptSpecs: &scheduler.ScriptSpecs{HasDirectives: true, Spec: rs}}))
+		env := envMap(t, buildEnv(Spec{}, Options{ScriptSpecs: &model.ScriptSpecs{HasDirectives: true, Spec: rs}}))
 		if env["NCPU"] != "4" || env["MEM"] != "16384" {
 			t.Errorf("%s: NCPU=%s MEM=%s, want the allocation's 4 and 16384", name, env["NCPU"], env["MEM"])
 		}
@@ -387,11 +387,8 @@ func TestBuildEnvFromSpec(t *testing.T) {
 	if env["CNT_LEVEL"] != "1" {
 		t.Errorf("CNT_LEVEL = %q", env["CNT_LEVEL"])
 	}
-	// The resource variables come under a short name and a CNT_ copy.
-	for _, name := range []string{"NCPU", "CNT_NCPU"} {
-		if _, ok := env[name]; !ok {
-			t.Errorf("%s missing; resource vars are part of the contract", name)
-		}
+	if _, ok := env["NCPU"]; !ok {
+		t.Error("NCPU missing; resource vars are part of the contract")
 	}
 }
 

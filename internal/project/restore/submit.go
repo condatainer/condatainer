@@ -24,6 +24,8 @@ import (
 	"github.com/condatainer/condatainer/internal/runtime/usage"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
+	"github.com/condatainer/condatainer/internal/scheduler/jobscript"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/store"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -35,6 +37,7 @@ type Submitted struct {
 	Name     string
 	Identity meta.KeyRef
 	JobID    string
+	Log      string // where the job logs, empty for one that was already queued
 	// Destination is the project path the job will write, empty for a
 	// store-addressed artifact.
 	Destination string
@@ -48,15 +51,20 @@ type Submitted struct {
 // jobs is one restore's scheduler partition: which steps the scheduler runs,
 // which are produced inside somebody else's job, and the IDs to wait on.
 type jobs struct {
-	sched scheduler.Client
+	sched model.Client
 	// submit and deferred are keyed by stepKey, and record decisions made
 	// before any step ran.
 	submit   map[string]bool
 	deferred map[string]bool
 	// specs are the parsed directives per artifact, for the steps that have any.
-	specs map[string]*scheduler.ScriptSpecs
+	specs map[string]*model.ScriptSpecs
 	// ids map a submitted artifact to its job ID, filled as submissions land.
 	ids map[string]string
+	// graph and prepared are the steps whose jobs are not submitted yet. A node is named by stepKey.
+	graph    model.Graph
+	prepared map[string]preparedStep
+	// nodes map an artifact of the graph to its last node.
+	nodes map[string]string
 	// answers are what the job of one step reads on its standard input, keyed by stepKey.
 	answers map[string][]string
 	// inputs are the --input lines the job of one step reads before its answers, keyed by stepKey.
@@ -71,14 +79,25 @@ func stepKey(step Step) string { return step.Artifact + "\x00" + step.Destinatio
 // dependency always is one.
 func artifactKey(artifact string) string { return artifact + "\x00" }
 
+// preparedStep is a step that has reserved where its job will publish.
+type preparedStep struct {
+	step        Step
+	reservation *reservation
+	log         *string // where the job logs, once its script is written
+}
+
+// inJob reports whether a job of this restore, submitted or prepared, makes the artifact.
+func (j *jobs) inJob(artifact string) bool { return j.ids[artifact] != "" || j.nodes[artifact] != "" }
+
 // waitFor is the job IDs a step must run after: those of the dependencies this
 // restore submitted, plus any it found already queued from an earlier one. A
 // dependency already installed, or produced inside this step's own job, is
-// nothing to wait on.
+// nothing to wait on. Neither is one that shares the step's job ID, as the jobs
+// of one HTCondor DAG do.
 func (j *jobs) waitFor(step Step) []string {
 	var ids []string
 	for _, dependency := range step.needs() {
-		if id, ok := j.ids[dependency]; ok && id != "" {
+		if id, ok := j.ids[dependency]; ok && id != "" && id != j.ids[step.Artifact] {
 			ids = append(ids, id)
 		}
 	}
@@ -92,8 +111,10 @@ func planJobs(ctx context.Context, root string, verified *lock.Verified, plan *P
 	j := &jobs{
 		submit:   map[string]bool{},
 		deferred: map[string]bool{},
-		specs:    map[string]*scheduler.ScriptSpecs{},
+		specs:    map[string]*model.ScriptSpecs{},
 		ids:      map[string]string{},
+		prepared: map[string]preparedStep{},
+		nodes:    map[string]string{},
 	}
 	log := logging.FromContext(ctx)
 	sched := submitter(opts)
@@ -204,8 +225,8 @@ func jobLines(steps []Step, transient map[string]bool, lines func(Step) []string
 
 // callsForJob reports whether a rebuild of this type is a scheduler job by itself:
 // its recipe carries directives, or its kind is one build.always_submit names.
-func callsForJob(typ artifact.Type, specs *scheduler.ScriptSpecs) bool {
-	return scheduler.HasSchedulerSpecs(specs) ||
+func callsForJob(typ artifact.Type, specs *model.ScriptSpecs) bool {
+	return model.HasSchedulerSpecs(specs) ||
 		build.AlwaysSubmit(typ)
 }
 
@@ -312,7 +333,7 @@ func partition(steps []Step, needs, transient map[string]bool) (submit, deferred
 //   - It is parsed from the bytes the entry was verified with, so no file is read and messages name the overlay.
 //   - Nothing else about the build is set up, so this stays cheap enough to run over every step before the first one starts.
 //   - A Conda build has no recipe and never carries directives.
-func recipeSpecs(entry *lock.Entry) (*scheduler.ScriptSpecs, error) {
+func recipeSpecs(entry *lock.Entry) (*model.ScriptSpecs, error) {
 	text, ok := entry.Sources[meta.RecipeFileName]
 	if !ok {
 		return nil, nil
@@ -327,11 +348,11 @@ func recipeSpecs(entry *lock.Entry) (*scheduler.ScriptSpecs, error) {
 	return scheduler.ReadScriptSpecsText(entry.Manifest.Name, text, rec.Resources.Request(), jobrequest.Subjects{})
 }
 
-// submitStep hands one rebuild to the scheduler and reserves where it will land.
+// prepare reserves where one rebuild will land and adds its job to the graph.
 //   - The reservation is an ordinary producer lock carrying the job ID, so the job adopts it on install and no second mechanism tells "queued" from "being built".
 //   - A lock held by a live job means an earlier restore submitted this artifact: it is reported and nothing is resubmitted, which is the whole of resume.
-func (j *jobs) submitStep(ctx context.Context, root string, entry *lock.Entry, step Step, depIDs []string,
-	opts Options) (*Submitted, *Result, *Failure) {
+//   - It returns nothing for a step that went into the graph.
+func (j *jobs) prepare(root string, entry *lock.Entry, step Step, opts Options) (*Submitted, *Result, *Failure) {
 
 	fail := func(format string, args ...any) *Failure {
 		return &Failure{Artifact: step.Artifact, Name: step.Name, Reason: fmt.Sprintf(format, args...)}
@@ -340,6 +361,7 @@ func (j *jobs) submitStep(ctx context.Context, root string, entry *lock.Entry, s
 		// Recorded like a fresh submission: a dependent of this step still has to
 		// wait for the job that is already running it.
 		j.ids[step.Artifact] = info.JobID
+		delete(j.nodes, step.Artifact)
 		return &Submitted{Artifact: step.Artifact, Name: step.Name, Identity: step.Identity,
 			Destination: step.Destination, JobID: info.JobID, Queued: true}
 	}
@@ -358,11 +380,55 @@ func (j *jobs) submitStep(ctx context.Context, root string, entry *lock.Entry, s
 		return nil, adopted, nil
 	}
 
-	jobID, err := j.launch(ctx, root, entry, step, depIDs, jobOptions(root, reservation.path, opts))
-	if err != nil {
-		reservation.release()
-		return nil, nil, fail("%v", err)
+	var log string
+	node := model.Node{Name: stepKey(step), Script: func() (path string, err error) {
+		path, log, err = j.writeScript(root, entry, step, jobOptions(root, reservation.path, opts))
+		return path, err
+	}}
+	for _, dependency := range step.needs() {
+		if parent := j.nodes[dependency]; parent != "" {
+			node.After = append(node.After, parent)
+		} else if id := j.ids[dependency]; id != "" {
+			node.AfterJobs = append(node.AfterJobs, id)
+		}
 	}
+	j.graph.Jobs = append(j.graph.Jobs, node)
+	j.prepared[node.Name] = preparedStep{step, reservation, &log}
+	j.nodes[step.Artifact] = node.Name
+	return nil, nil, nil
+}
+
+// submitGraph submits the prepared steps and empties the graph.
+//   - done is called for each, with its job or why there is none. A step after one that was refused is not submitted, and its error is model.ErrParentNotSubmitted.
+//   - A refused step gives its reservation back, and the ones that do not wait for it are still submitted.
+func (j *jobs) submitGraph(ctx context.Context, done func(step Step, submitted *Submitted, err error)) {
+	graph := j.graph
+	j.graph, j.nodes = model.Graph{}, map[string]string{}
+	_ = model.SubmitGraph(ctx, j.sched, graph, func(node model.Node, id model.JobID, err error) error {
+		p := j.prepared[node.Name]
+		delete(j.prepared, node.Name)
+		if err != nil {
+			p.reservation.release()
+			done(p.step, nil, err)
+			return nil
+		}
+		done(p.step, j.handOver(ctx, p, id.String()), nil)
+		return nil
+	})
+}
+
+// release gives back the reservations of the steps that were prepared and not submitted.
+func (j *jobs) release() {
+	for _, p := range j.prepared {
+		p.reservation.release()
+	}
+}
+
+// handOver records the job of a step and gives it the reservation.
+func (j *jobs) handOver(ctx context.Context, p preparedStep, jobID string) *Submitted {
+	step := p.step
+	logging.FromContext(ctx).Info("Submitted scheduler job", "kind", "note",
+		"type", j.sched.Kind().Type, "jobID", jobID, "name", step.Name)
 	info := producer.Info{
 		Runner:    string(j.sched.Kind().Type),
 		JobID:     jobID,
@@ -370,7 +436,7 @@ func (j *jobs) submitStep(ctx context.Context, root string, entry *lock.Entry, s
 		PID:       os.Getpid(),
 		CreatedAt: time.Now().Format(time.RFC3339),
 	}
-	if err := reservation.detach(info); err != nil {
+	if err := p.reservation.detach(info); err != nil {
 		// The job is already queued, so the reservation cannot be given back.
 		// It will run and publish; the lock it could not claim only means a
 		// concurrent producer is not warned off.
@@ -379,7 +445,7 @@ func (j *jobs) submitStep(ctx context.Context, root string, entry *lock.Entry, s
 	}
 	j.ids[step.Artifact] = jobID
 	return &Submitted{Artifact: step.Artifact, Name: step.Name, Identity: step.Identity,
-		Destination: step.Destination, JobID: jobID, DependsOn: depIDs}, nil, nil
+		Destination: step.Destination, JobID: jobID, Log: *p.log, DependsOn: j.waitFor(step)}
 }
 
 // jobOptions are the options the job that is to publish at path repeats.
@@ -391,21 +457,20 @@ func jobOptions(root, path string, opts Options) Options {
 	return opts
 }
 
-// launch generates and submits the batch job that re-enters restore for one artifact.
+// writeScript writes the batch job that re-enters restore for one artifact, and returns the path to submit and the one the job logs to.
 //   - The job runs `project restore --only`, so the node recomputes the plan and produces that artifact with its build dependencies.
 //   - Nothing about the build is serialized: the lock is the specification.
-func (j *jobs) launch(ctx context.Context, root string, entry *lock.Entry, step Step,
-	depIDs []string, opts Options) (string, error) {
+func (j *jobs) writeScript(root string, entry *lock.Entry, step Step, opts Options) (script, log string, err error) {
 
 	// Copied because two project destinations selecting one artifact are two
 	// jobs off one parse, and each fills in its own control settings.
-	specs := &scheduler.ScriptSpecs{}
+	specs := &model.ScriptSpecs{}
 	if parsed := j.specs[step.Artifact]; parsed != nil {
 		copied := *parsed
 		specs = &copied
 	}
-	if scheduler.IsUnparsed(specs) {
-		return "", fmt.Errorf("the recipe has scheduler directives that cannot be read: %w", specs.SpecErr)
+	if model.IsUnparsed(specs) {
+		return "", "", fmt.Errorf("the recipe has scheduler directives that cannot be read: %w", specs.SpecErr)
 	}
 	// The same chain a catalog build resolves: the build defaults, then the
 	// recipe's own directives.
@@ -415,48 +480,39 @@ func (j *jobs) launch(ctx context.Context, root string, entry *lock.Entry, step 
 	specs.ScriptPath = ""
 	workdir, err := project.WorkDir(root, specs.Control.WorkDir)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	specs.Control.WorkDir = workdir
 	build.SetJobName(specs, entry.Manifest.Name)
 	if scheduler.ProxyPerJob(scheduler.ProxyCreate) {
-		specs.ProxyVia = scheduler.LoginNode()
+		specs.ProxyVia = jobscript.LoginNode()
 	}
 	build.SetJobTarget(specs)
+	if err := build.ApplyShellSettings(j.sched.Kind(), specs); err != nil {
+		return "", "", err
+	}
 
-	// A destination is part of the job's name so two of them do not write one
-	// log, which OverrideOutput derives from it.
+	// A destination is part of the name, so the logs of two of them can be told apart.
 	jobName := entry.Manifest.Name
 	if step.Destination != "" {
 		jobName += "-" + strings.TrimSuffix(filepath.Base(step.Destination), ".sqf")
 	}
-	jobSpec := &scheduler.JobSpec{
+	jobSpec := &model.JobSpec{
 		Name:           jobName,
 		Command:        restoreCommand(root, step, opts) + build.JobInput(j.inputs[stepKey(step)], j.answers[stepKey(step)]),
 		Specs:          specs,
-		DepJobIDs:      depIDs,
 		OverrideOutput: true,
-		Metadata: []scheduler.HeaderRow{
+		Metadata: []model.HeaderRow{
 			{Name: "Target", Value: entry.Manifest.Name},
 			{Name: "Identity", Value: step.Identity.Digest()},
 			{Name: "Project", Value: root},
 		},
 	}
-	scriptPath, err := scheduler.WriteJobScript(j.sched.Kind(), jobSpec, build.LogsDir())
+	scriptPath, err := scheduler.WriteNewJobScript(j.sched.Kind(), jobSpec, build.LogsDir())
 	if err != nil {
-		return "", fmt.Errorf("cannot create the batch script: %w", err)
+		return "", "", fmt.Errorf("cannot create the batch script: %w", err)
 	}
-	var deps []scheduler.Dependency
-	if len(depIDs) > 0 {
-		deps = []scheduler.Dependency{{Type: scheduler.DependencyAfterOK, JobIDs: depIDs}}
-	}
-	jobID, err := j.sched.Submit(ctx, scriptPath, deps)
-	if err != nil {
-		return "", fmt.Errorf("cannot submit: %w", err)
-	}
-	logging.FromContext(ctx).Info("Submitted scheduler job", "kind", "note",
-		"type", j.sched.Kind().Type, "jobID", jobID, "name", step.Name)
-	return jobID, nil
+	return scriptPath, specs.Control.AbsStdout(), nil
 }
 
 // restoreCommand is what the job runs: the same restore, narrowed to one

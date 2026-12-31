@@ -23,7 +23,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/procgroup"
-	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/jobscript"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -242,7 +242,7 @@ func (r *Relay) resolve(on string) (target, error) {
 	}
 	named := false
 	if on == OnLogin {
-		node := scheduler.LoginNode()
+		node := jobscript.LoginNode()
 		if node == "" {
 			return target{}, errors.New("no login node is recorded for this job: set CNT_LOGIN_NODE or use --on <node>")
 		}
@@ -304,7 +304,7 @@ func (r *Relay) run(ctx context.Context, req request, stdin []byte, stdout, stde
 		cmd.Dir = req.Cwd
 		cmd.Env = os.Environ()
 		if tgt.loginEnv != "" {
-			cmd.Env = append(cmd.Env, scheduler.LoginNodeVar+"="+tgt.loginEnv)
+			cmd.Env = append(cmd.Env, jobscript.LoginNodeVar+"="+tgt.loginEnv)
 		}
 	}
 	if len(stdin) > 0 {
@@ -367,7 +367,7 @@ func remoteScript(cwd, loginEnv string, argv []string, exe string) string {
 func remoteCommand(loginEnv string, argv []string) string {
 	var b strings.Builder
 	if loginEnv != "" {
-		fmt.Fprintf(&b, "env %s=%s ", scheduler.LoginNodeVar, utils.ShellQuote(loginEnv))
+		fmt.Fprintf(&b, "env %s=%s ", jobscript.LoginNodeVar, utils.ShellQuote(loginEnv))
 	}
 	for i, word := range argv {
 		if i > 0 {

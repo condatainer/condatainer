@@ -26,6 +26,9 @@ export default defineConfig({
 			rehypePlugins: [[relativeMdLinks, { collectionBase: false, base, trailingSlash: 'always' }]],
 		}),
 	},
+	redirects: {
+		'/advanced/mpi': `${base.replace(/\/$/, '')}/schedulers/mpi/`,
+	},
 	integrations: [
 		starlight({
 			title: 'CondaTainer',
@@ -56,6 +59,7 @@ export default defineConfig({
 						{ label: 'Scheduler', slug: 'guides/scheduler' },
 						{ label: 'Helper', slug: 'guides/helper' },
 						{ label: 'Project', slug: 'guides/project' },
+						{ label: 'Snakemake', slug: 'guides/snakemake' },
 					],
 				},
 				{
@@ -70,17 +74,27 @@ export default defineConfig({
 					],
 				},
 				{
+					label: 'Schedulers',
+					items: [
+						{ label: 'Slurm', slug: 'schedulers/slurm' },
+						{ label: 'PBS', slug: 'schedulers/pbs' },
+						{ label: 'LSF', slug: 'schedulers/lsf' },
+						{ label: 'HTCondor', slug: 'schedulers/htcondor' },
+						{ label: 'MPI (Experimental)', slug: 'schedulers/mpi' },
+					],
+				},
+				{
 					label: 'Troubleshooting',
 					items: [
 						{ label: 'Environment Overlay Issues', slug: 'troubleshooting/environment_overlay' },
 						{ label: 'Helper Issues', slug: 'troubleshooting/helper' },
 						{ label: 'Running Issues', slug: 'troubleshooting/running' },
+						{ label: 'Job Issues', slug: 'troubleshooting/jobs' },
 					],
 				},
 				{
 					label: 'Advanced',
 					items: [
-						{ label: 'MPI (Experimental)', slug: 'advanced/mpi' },
 						{ label: 'Custom Build Recipe', slug: 'advanced/custom_recipe' },
 						{ label: 'Custom Helper', slug: 'advanced/custom_helper' },
 						{ label: 'Custom Recipe Source', slug: 'advanced/custom_source' },

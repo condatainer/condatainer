@@ -154,8 +154,8 @@ func runHelperConfig(name, scriptPath string, args []string) error {
 		var rows []configRow
 		// Resource rows with spec defaults.
 		cpuDef, memDef, timeDef := "", "", ""
-		if spec.CpusPerTask > 0 {
-			cpuDef = fmt.Sprintf("%d", spec.CpusPerTask)
+		if spec.CpusPerRank > 0 {
+			cpuDef = fmt.Sprintf("%d", spec.CpusPerRank)
 		}
 		if mb := spec.GetMemPerNodeMB(); mb > 0 {
 			memDef = units.FormatSizeInput(mb)

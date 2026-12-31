@@ -8,7 +8,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/helper"
-	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 )
 
 // addActiveRun records an active run of a scheduler job, with the events it wrote.
@@ -62,7 +62,7 @@ func TestOwnDoneEventDecidesOverTheScheduler(t *testing.T) {
 	if err := helper.AppendEvent("igv-1", helper.StateEvent{Type: "done", ExitCode: &failed}); err != nil {
 		t.Fatal(err)
 	}
-	w.applySchedResult(schedResult{id: "igv-1", state: scheduler.JobNotFound})
+	w.applySchedResult(schedResult{id: "igv-1", state: model.JobNotFound})
 	if got := helper.HistoryEntryForID("igv-1").Status; got != "failed" {
 		t.Errorf("status = %q, want failed", got)
 	}
@@ -92,7 +92,7 @@ func TestAJobGoneWithNoDoneEventFailedWhenItWasKilled(t *testing.T) {
 		t.Fatal(err)
 	}
 	for id, want := range map[string]string{"killed": "failed", "cancelled-in-queue": "done", "out-of-time": "done", "stopped": "done"} {
-		w.applySchedResult(schedResult{id: id, state: scheduler.JobNotFound})
+		w.applySchedResult(schedResult{id: id, state: model.JobNotFound})
 		if got := helper.HistoryEntryForID(id).Status; got != want {
 			t.Errorf("%s: status = %q, want %q", id, got, want)
 		}

@@ -22,6 +22,8 @@ import (
 	"github.com/condatainer/condatainer/internal/project/projecttest"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -282,6 +284,32 @@ func TestWrapperForwardsTermAndWaits(t *testing.T) {
 	}
 }
 
+// Only a scheduler's job may run again, so only its done event says that a signal stopped it. Every stop signal of the scheduler is one.
+func TestHelperBodySaysASignalStoppedTheJob(t *testing.T) {
+	body := func(kind *model.Kind) string {
+		var sched model.Client
+		if kind != nil {
+			sched = kindOnly{kind: kind}
+		}
+		return buildHelperCommandBody("/opt/cnt/condatainer", "t-1", "t", "/w", "/w/state", time.Hour, nil, sched, "true", nil, false, "")
+	}
+	if strings.Contains(body(nil), "--stopped") {
+		t.Error("a run with no job says it may run again")
+	}
+	lsf := body(scheduler.KindOf(model.SchedulerLSF))
+	if strings.Count(lsf, "TERM INT USR2\n") != 3 || !strings.Contains(lsf, "done --exit-code 130 --stopped") {
+		t.Errorf("an LSF helper:\n%s", lsf)
+	}
+}
+
+// kindOnly is a scheduler of which only the Kind is asked.
+type kindOnly struct {
+	model.Client
+	kind *model.Kind
+}
+
+func (k kindOnly) Kind() *model.Kind { return k.kind }
+
 func TestHelperBodyRecordsTheNodeBeforeSettingUp(t *testing.T) {
 	body := buildHelperCommandBody("/opt/cnt/condatainer", "t-1", "t", "/w", "/w/state", time.Hour, nil, nil, "true", nil, false, "")
 	started, port := strings.Index(body, "\"$_cnt_bin\" _helper started\n"), strings.Index(body, "_helper pick-port")
@@ -293,7 +321,7 @@ func TestHelperBodyRecordsTheNodeBeforeSettingUp(t *testing.T) {
 // A headless helper exports the resource variables of its spec, as a scheduler job script does.
 func TestGenerateWrapperHeadlessExportsResources(t *testing.T) {
 	stateDir := filepath.Join(t.TempDir(), "state")
-	spec := &scheduler.ResourceSpec{Nodes: 1, Ntasks: 1, TasksPerNode: 1, CpusPerTask: 4, MemPerNodeMB: 8192, Time: time.Hour}
+	spec := &model.ResourceSpec{Nodes: 1, Ranks: 1, RanksPerNode: 1, CpusPerRank: 4, MemPerNodeMB: 8192, Time: time.Hour}
 	script := filepath.Join(t.TempDir(), "demo")
 	if err := os.WriteFile(script, []byte("#!/bin/bash\necho hi\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -306,7 +334,7 @@ func TestGenerateWrapperHeadlessExportsResources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"export NCPU=4\n", "export CNT_NCPU=4\n", "export MEM=8192\n"} {
+	for _, want := range []string{"export NCPU=4\n", "export MEM=8192\n"} {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("job.sh lacks %q:\n%s", want, data)
 		}
@@ -336,7 +364,7 @@ func TestEveryRunFlagHasARoute(t *testing.T) {
 
 func TestRunFlagDescriptionsStartInOneColumn(t *testing.T) {
 	var out strings.Builder
-	PrintRunFlags(&out, &scheduler.ResourceSpec{CpusPerTask: 4, Time: 12 * time.Hour})
+	PrintRunFlags(&out, &model.ResourceSpec{CpusPerRank: 4, Time: 12 * time.Hour})
 	row := regexp.MustCompile(`^(  (?:-\w, |    )--\S+(?: \S+)?   +)\S`)
 	column := 0
 	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n")[1:] {
@@ -389,7 +417,7 @@ func TestRunPassesLoadGPUToExecWhenAGPUIsRequested(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, count := range []int{0, 1} {
-		spec := &scheduler.ResourceSpec{Gpu: &scheduler.GpuSpec{Count: count}}
+		spec := &model.ResourceSpec{Gpu: &model.GpuSpec{Count: count}}
 		cmd, err := buildCondatainerCmd(RunOptions{ScriptPath: script}, spec)
 		if err != nil {
 			t.Fatal(err)
@@ -413,7 +441,7 @@ func TestRunUsesACopyOfTheScript(t *testing.T) {
 	}
 
 	stateDir := filepath.Join(t.TempDir(), "state")
-	if _, err := generateWrapper("demo-1", "demo", t.TempDir(), script, stateDir, "", "", nil, time.Hour, nil, &scheduler.ResourceSpec{}, nil, "true", nil, ""); err != nil {
+	if _, err := generateWrapper("demo-1", "demo", t.TempDir(), script, stateDir, "", "", nil, time.Hour, nil, &model.ResourceSpec{}, nil, "true", nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(script, []byte("#!/bin/bash\necho v2\n"), 0o644); err != nil {
@@ -427,7 +455,7 @@ func TestRunUsesACopyOfTheScript(t *testing.T) {
 	if err := os.WriteFile(script, []byte("#!/bin/sh\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := generateWrapper("demo-2", "demo", t.TempDir(), script, filepath.Join(t.TempDir(), "s2"), "", "", nil, time.Hour, nil, &scheduler.ResourceSpec{}, nil, "true", nil, ""); !errors.Is(err, notation.ErrShebang) {
+	if _, err := generateWrapper("demo-2", "demo", t.TempDir(), script, filepath.Join(t.TempDir(), "s2"), "", "", nil, time.Hour, nil, &model.ResourceSpec{}, nil, "true", nil, ""); !errors.Is(err, notation.ErrShebang) {
 		t.Errorf("a script with an unsupported interpreter line: %v", err)
 	}
 }
@@ -642,5 +670,21 @@ func TestJobScriptTmpDirIsUnderAPrivateLevel(t *testing.T) {
 	}
 	if info, err := os.Stat(filepath.Dir(want)); err != nil || info.Mode().Perm() != 0o700 {
 		t.Errorf("cnt-alice mode = %v, %v, want 0700", info, err)
+	}
+}
+
+func TestShellSettingsAreBetweenTheHelperAndTheFlags(t *testing.T) {
+	shell := model.ShellSettings{Partition: "big", Account: "shell", JobName: "other", Resources: model.ResourceSpec{Time: time.Hour, MemPerNodeMB: 2048}}
+	spec := resolveSpec(jobrequest.Resources{}, shell, &model.ResourceSpec{Time: 2 * time.Hour})
+	if spec.Time != 2*time.Hour || spec.MemPerNodeMB != 2048 {
+		t.Errorf("spec = %+v, want the flag's time and the shell's memory", spec)
+	}
+	c := buildHelperScriptSpecs("demo", "/w", "mine", "", shell, nil, spec).Control
+	if c.Account != "mine" || c.Partition != "big" || c.JobName != "cnt-h-demo" {
+		t.Errorf("control = %+v", c)
+	}
+	base := resolveSpec(jobrequest.Resources{}, model.ShellSettings{}, nil).Time
+	if got := resolveSpec(jobrequest.Resources{}, model.ShellSettings{NoTimeLimit: true}, nil).Time; got != base {
+		t.Errorf("time = %v with no limit in the shell, want the helper's %v", got, base)
 	}
 }

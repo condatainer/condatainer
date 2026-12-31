@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // TestLaunchHelperWorker is the worker process that the launch tests start. It does nothing in a normal run.
@@ -34,7 +36,7 @@ func TestLaunchHelperWorker(t *testing.T) {
 func launchSetup(t *testing.T) (dir, pids string) {
 	t.Helper()
 	dir = socketDir(t)
-	name := currentUsername()
+	name := utils.CurrentUsername()
 	if name == "" {
 		t.Skip("no user name")
 	}
@@ -63,7 +65,7 @@ func launchSetup(t *testing.T) (dir, pids string) {
 
 func TestLaunchStartsOneWorker(t *testing.T) {
 	dir, pids := launchSetup(t)
-	sock := filepath.Join(dir, currentUsername(), socketName)
+	sock := filepath.Join(dir, utils.CurrentUsername(), socketName)
 
 	if err := Launch(dir); err != nil {
 		t.Fatal(err)
@@ -82,7 +84,7 @@ func TestLaunchStartsOneWorker(t *testing.T) {
 
 func TestLaunchTogetherLeavesOneWorker(t *testing.T) {
 	dir, _ := launchSetup(t)
-	sock := filepath.Join(dir, currentUsername(), socketName)
+	sock := filepath.Join(dir, utils.CurrentUsername(), socketName)
 
 	errs := make(chan error, 4)
 	for i := 0; i < cap(errs); i++ {
@@ -103,7 +105,7 @@ func TestLaunchReportsWhatIsWrong(t *testing.T) {
 	if err := Launch("run/condatainer"); !errors.Is(err, ErrSocketPath) {
 		t.Errorf("relative directory: err = %v, want ErrSocketPath", err)
 	}
-	if err := os.Chmod(filepath.Join(dir, currentUsername()), 0o755); err != nil {
+	if err := os.Chmod(filepath.Join(dir, utils.CurrentUsername()), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := Launch(dir); !errors.Is(err, ErrSocketDir) {

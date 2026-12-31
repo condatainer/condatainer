@@ -15,7 +15,7 @@ import (
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
-	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -334,6 +334,6 @@ func CheckHelperPackages(pkgs []helperscript.Package, envImg string) error {
 
 // ResolveResources merges a helper's resource headers with config defaults and explicit overrides.
 //   - Pass a non-nil overrides to apply user-supplied resource values on top.
-func ResolveResources(h helperscript.Header, overrides *scheduler.ResourceSpec) *scheduler.ResourceSpec {
-	return resolveSpec(h.Resources, overrides)
+func ResolveResources(h helperscript.Header, overrides *model.ResourceSpec) *model.ResourceSpec {
+	return resolveSpec(h.Resources, model.ShellSettings{}, overrides)
 }

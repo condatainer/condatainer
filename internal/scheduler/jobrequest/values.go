@@ -21,15 +21,15 @@ func (t *Text) UnmarshalText(text []byte) error {
 	return nil
 }
 
-// CPUs is the number of CPUs of one rank, at least 1.
-type CPUs int
+// Count is a number of CPUs, ranks or nodes, at least 1.
+type Count int
 
-func (c *CPUs) UnmarshalText(text []byte) error {
+func (c *Count) UnmarshalText(text []byte) error {
 	n, err := strconv.Atoi(strings.TrimSpace(string(text)))
 	if err != nil || n < 1 {
 		return fmt.Errorf("%q is not a positive whole number", text)
 	}
-	*c = CPUs(n)
+	*c = Count(n)
 	return nil
 }
 

@@ -12,7 +12,7 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/build/recipe"
-	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/jobscript"
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
@@ -73,7 +73,7 @@ func (b *BuildObject) writeBuildDef(def []byte) (string, error) {
 		host := filepath.Join(b.inputDir(), input.Name, file)
 		copies = append(copies, `"`+host+`" `+path.Join(InputPath, input.Name, file))
 	}
-	exports := append(scheduler.ResourceEnvVars(buildResources(b.scriptSpecs)),
+	exports := append(jobscript.ResourceEnvVars(buildResources(b.scriptSpecs)),
 		inputEnvFor(b.spec.Source.Inputs, b.inputFiles)...)
 	exports = append(exports, activateScriptVar+"="+utils.ShellQuote(osActivateScript(b.spec.Image.Name)))
 	data := addToDefinition(def, copies, exports)

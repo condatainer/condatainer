@@ -1,22 +1,26 @@
 package scheduler
 
-import "sync"
+import (
+	"sync"
+
+	"github.com/condatainer/condatainer/internal/scheduler/model"
+)
 
 var (
-	activeScheduler Client
+	activeScheduler model.Client
 	schedulerMu     sync.RWMutex
 )
 
 // SetActiveScheduler configures the scheduler instance that the application should use.
 // Passing nil clears any previously configured scheduler.
-func SetActiveScheduler(s Client) {
+func SetActiveScheduler(s model.Client) {
 	schedulerMu.Lock()
 	defer schedulerMu.Unlock()
 	activeScheduler = s
 }
 
 // ActiveScheduler returns the currently configured scheduler instance (may be nil).
-func ActiveScheduler() Client {
+func ActiveScheduler() model.Client {
 	schedulerMu.RLock()
 	defer schedulerMu.RUnlock()
 	return activeScheduler

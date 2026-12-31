@@ -8,7 +8,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/helper"
-	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 )
 
 // A job may queue longer than its walltime. The watcher keeps it while it queues and after it starts.
@@ -32,9 +32,12 @@ func TestWatcherKeepsAJobThatQueuedLongerThanItsWalltime(t *testing.T) {
 	}
 
 	check("queued", "pending")
-	w.schedResults <- schedResult{id: id, state: scheduler.JobRunning}
+	w.schedResults <- schedResult{id: id, state: model.JobHeld}
 	w.applySchedResults()
-	check("the scheduler says it runs", "starting")
+	check("the scheduler holds it", "pending")
+	w.schedResults <- schedResult{id: id, state: model.JobSuspended}
+	w.applySchedResults()
+	check("the scheduler started it", "starting")
 	if err := helper.AppendEvent(id, helper.StateEvent{Type: "start", Node: "n1"}); err != nil {
 		t.Fatal(err)
 	}

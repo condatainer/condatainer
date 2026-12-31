@@ -29,10 +29,12 @@ type Condition struct {
 
 // Chosen is the value of each resource header, from the line chosen. A header that is not set is zero, or nil.
 type Chosen struct {
-	Ncpu int
-	Mem  units.Size
-	Time units.Duration
-	Gpu  *GPU
+	Nrank int
+	Nnode int
+	Ncpu  int
+	Mem   units.Size
+	Time  units.Duration
+	Gpu   *GPU
 	// Lines maps each header key that was set to the line chosen.
 	Lines map[string]int
 	// Conditions says how each header with conditional lines was settled.
@@ -46,6 +48,16 @@ type Chosen struct {
 func (r RunResources) Choose(subjects Subjects) (Chosen, error) {
 	c := Chosen{Lines: map[string]int{}}
 	var problems []error
+	if v, ok, err := choose(&c, "#NRANK", r.Nrank, subjects); ok {
+		c.Nrank = int(v)
+	} else {
+		problems = append(problems, err)
+	}
+	if v, ok, err := choose(&c, "#NNODE", r.Nnode, subjects); ok {
+		c.Nnode = int(v)
+	} else {
+		problems = append(problems, err)
+	}
 	if v, ok, err := choose(&c, "#NCPU", r.Ncpu, subjects); ok {
 		c.Ncpu = int(v)
 	} else {
@@ -190,6 +202,8 @@ type conditionNames struct {
 // conditions lists the slot names each conditional line names, in the order of Written.
 func (r RunResources) conditions() []conditionNames {
 	var out []conditionNames
+	out = appendConditions(out, "#NRANK", r.Nrank)
+	out = appendConditions(out, "#NNODE", r.Nnode)
 	out = appendConditions(out, "#NCPU", r.Ncpu)
 	out = appendConditions(out, "#MEM", r.Mem)
 	out = appendConditions(out, "#TIME", r.Time)

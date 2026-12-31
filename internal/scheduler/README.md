@@ -60,7 +60,7 @@ submit --> PENDING ------> RUNNING <--> SUSPENDED
 ## Resource priority
 
 - The defaults are the `scheduler.ncpu`, `scheduler.mem` and `scheduler.time` settings.
-  - Every parser starts from them, so a script that sets some resources gets the rest from the settings.
+  - Every parser starts from them, so a script that sets some resources gets the rest from the settings. The time of a submit file is the exception.
 - A run takes each resource from the first of these that sets it: job's allocation > flags > script's resources > defaults.
   - The job's allocation counts only in a job with one rank. Flags are ignored there.
   - The job's allocation is the `CNT_JOB_*` exports of the job script, else the scheduler's own variables.

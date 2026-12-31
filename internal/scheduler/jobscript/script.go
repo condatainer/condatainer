@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -29,6 +30,7 @@ func Write(k *model.Kind, h model.Host, job *model.JobSpec, dir string) (string,
 	if err := checkJobLines(job, dir); err != nil {
 		return "", err
 	}
+	WarnIgnored(k, job.Specs)
 	name := "job"
 	if job.Name != "" {
 		name = safeJobName(job.Name)
@@ -62,6 +64,20 @@ func Write(k *model.Kind, h model.Host, job *model.JobSpec, dir string) (string,
 		return "", model.NewScriptCreationError(job.Name, submit, err)
 	}
 	return submit, nil
+}
+
+var warnedIgnored sync.Map
+
+// WarnIgnored warns about each request of specs that has no effect on a job of k. One text is shown once, since a command can submit many jobs.
+func WarnIgnored(k *model.Kind, specs *model.ScriptSpecs) {
+	if k.Ignored == nil || specs == nil {
+		return
+	}
+	for _, text := range k.Ignored(specs) {
+		if _, seen := warnedIgnored.LoadOrStore(text, true); !seen {
+			utils.PrintWarning("%s", text)
+		}
+	}
 }
 
 // maxNameSuffix is the last -N a job's file name takes before WriteNew fails.

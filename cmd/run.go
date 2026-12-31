@@ -449,6 +449,9 @@ func runScript(cmd *cobra.Command, args []string) error {
 	// Dry run: print summary and exit without executing
 	if runDryRun {
 		warnIgnoredRunFlags(cmd.Flags(), scriptSpecs)
+		if willSubmitRun(scriptSpecs) {
+			jobscript.WarnIgnored(scheduler.ActiveScheduler().Kind(), scriptSpecs)
+		}
 		reasons := dryRunRefusals(cmd.Context(), contentScript, header, scriptSpecs, arraySpec, projectRun, needsJob)
 		if err := checkRunDirs(contentScript, projectRun); err != nil {
 			reasons = append(reasons, err.Error())

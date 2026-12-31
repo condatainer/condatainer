@@ -24,6 +24,9 @@
 - So a run that was stopped leaves the script for the next one. HTCondor holds a job whose script is gone, and it never runs again.
   - A run cannot tell an eviction from a cancel, so a job stopped with `condor_rm` leaves its script behind.
 - A job that runs again replaces its log. Measured on 26.0.3 with `condor_vacate_job`. The tasks of an array open their own logs and add to them.
+- A submit file with no time gets no limit from CondaTainer. A site has names of its own for it, such as `+JobFlavour`, and the default would end a job that the site lets run longer.
+- `HOSTNAME` is set in the job script. `getenv = True` brings the one of the submitting shell, and bash keeps it. Measured on 24.0 with two machines.
+- An account and a GPU type have no line here, and a warning says so. Names of GPU models differ between machines, so a type is not written as `require_gpus`.
 - A job has no account. Its `accounting_group` is a fairshare group, so it fills the partition and the account stays unset.
 - An array keeps its `.sh` and `.sub`, since every task reads the one script and none knows it is the last.
 - The limit of an array is `max_materialize`, the jobs of a cluster in the queue at once. It needs no setup by the site, as `concurrency_limits` would.
@@ -76,7 +79,7 @@
   - Such a job is still listed, since only a cancel removes it. Its note is `HoldReason`.
 - `RemoveReason` tells a `condor_rm` from `periodic_remove`, and both have `JobStatus` 3.
   - One `periodic_remove` ends a job for its time and for its memory. `LastHoldReasonCode` 34 says memory, and a run of at least `MaxRuntime` says time.
-    Measured with the hold code set by `condor_qedit`, not by a job that used too much.
+  - The memory was measured on 24.0 with a job that used too much.
 - `condor_status` exits 1 with its own message when the collector is stopped.
 
 ## Job variables

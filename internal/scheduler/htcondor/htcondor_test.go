@@ -934,6 +934,48 @@ func TestHTCondorParallelUniverseIsUnparsed(t *testing.T) {
 	}
 }
 
+// A site's own time line is not read, so the file gets no limit here. On another scheduler that line is lost, and the default applies.
+func TestHTCondorNoTimeHasNoLimit(t *testing.T) {
+	lines := []string{"executable = job.sh", "request_cpus = 1", `+JobDurationCategory = "Long"`, "queue"}
+	specs, err := parseHTCondor("job.sub", lines, model.Host{Bin: "/usr/bin/condor_submit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := string(htcondorSubmitFile(&model.JobSpec{Specs: specs}, "/logs/job.sh"))
+	if strings.Contains(out, "MaxRuntime") || strings.Contains(out, "JobCurrentStartDate") || !strings.Contains(out, lines[2]) {
+		t.Errorf("want the site's line and no time limit in\n%s", out)
+	}
+	if specs, err = parseHTCondor("job.sub", lines, model.Host{}); err != nil || specs.Spec.Time != model.GetSpecDefaults().Time {
+		t.Errorf("elsewhere the time = %v, %v; want the default", specs.Spec.Time, err)
+	}
+}
+
+// An account and a GPU type have no line in a submit file, and the user is told.
+func TestHTCondorIgnored(t *testing.T) {
+	specs := &model.ScriptSpecs{Control: model.RuntimeConfig{Account: "lab"}, Spec: &model.ResourceSpec{Gpu: &model.GpuSpec{Type: "a100", Count: 2}}}
+	if got := strings.Join(htcondorIgnored(specs), "\n"); !strings.Contains(got, `"lab"`) || !strings.Contains(got, `"a100"`) {
+		t.Errorf("ignored = %q, want the account and the GPU type", got)
+	}
+	plain := &model.ScriptSpecs{Spec: &model.ResourceSpec{Gpu: &model.GpuSpec{Type: "gpu", Count: 2}}}
+	if got := htcondorIgnored(plain); len(got) != 0 {
+		t.Errorf("ignored = %q, want none for a number of GPUs", got)
+	}
+}
+
+// The job script names its own node, whatever HOSTNAME the submitting shell passed on.
+func TestHTCondorJobNamesItsNode(t *testing.T) {
+	path, err := writeScript(&model.JobSpec{Name: "job", Command: "true", Specs: &model.ScriptSpecs{Spec: &model.ResourceSpec{CpusPerRank: 1}}}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", strings.TrimSuffix(path, ".sub")+".sh")
+	cmd.Env = append(os.Environ(), "HOSTNAME=submit-host")
+	out, _ := cmd.CombinedOutput()
+	if node, _ := os.Hostname(); !strings.Contains(string(out), "Node:       "+node+"\n") {
+		t.Errorf("want the node %q in\n%s", node, out)
+	}
+}
+
 // A dependency is refused before condor_submit runs; without one the job is submitted.
 func TestHTCondorSubmitRefusesDependencies(t *testing.T) {
 	dir := t.TempDir()

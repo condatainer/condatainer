@@ -29,6 +29,8 @@ type Kind struct {
 	StopSignals       []string // the signals that ask a job to stop, as trap names them
 	ReadScriptAtStart bool     // each run of a job reads the script file, so a job that may run again needs it
 
+	Ignored func(*ScriptSpecs) []string // a sentence for each request of a job that it has no form for, nil when none is told
+
 	Read          func(path string, lines []string, h Host) (*ScriptSpecs, error) // reads the directives of a script
 	ShellSettings func(script *ScriptSpecs) (ShellSettings, error)                // reads what the submit command takes from the shell for a job that asks for script, nil for a scheduler where it is not read
 	ReadExt       string                                                          // the only file extension Read reads, "" for every script

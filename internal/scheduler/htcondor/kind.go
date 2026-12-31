@@ -3,6 +3,7 @@ package htcondor
 
 import (
 	"cmp"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -26,12 +27,29 @@ var Kind = &model.Kind{
 
 	StopSignals: []string{"TERM", "INT"}, ReadScriptAtStart: true,
 
+	Ignored: htcondorIgnored,
+
 	Read:    parseHTCondor,
 	ReadExt: ".sub",
 	Script: model.ScriptParts{
-		Ext: ".sh", SubmitFile: htcondorSubmitFile, Exports: htcondorSpec,
+		Ext: ".sh", Begin: setHostname, SubmitFile: htcondorSubmitFile, Exports: htcondorSpec,
 		JobID: jobAdLabelExpr, ArrayIndex: jobAdExpr("ProcId"), ArrayLine: "$((" + jobAdExpr("ProcId") + " + 1))",
 	},
+}
+
+// setHostname is the shell line that names the job's own node. The job gets HOSTNAME from the shell that submitted it, and bash keeps that.
+func setHostname(*model.JobSpec) string { return "export HOSTNAME=$(uname -n)\n\n" }
+
+// htcondorIgnored says which requests of a job HTCondor has no line for.
+func htcondorIgnored(specs *model.ScriptSpecs) []string {
+	var ignored []string
+	if account := specs.Control.Account; account != "" {
+		ignored = append(ignored, fmt.Sprintf("HTCondor jobs have no account, so %q has no effect. The partition sets the accounting_group.", account))
+	}
+	if specs.Spec != nil && specs.Spec.Gpu != nil && specs.Spec.Gpu.Type != "" && specs.Spec.Gpu.Type != "gpu" {
+		ignored = append(ignored, fmt.Sprintf("HTCondor gets only the number of GPUs, so the type %q has no effect. A submit file can ask for one with require_gpus.", specs.Spec.Gpu.Type))
+	}
+	return ignored
 }
 
 // jobAdLabelExpr is the cluster and process ID, "12.0", for the job header.

@@ -18,7 +18,8 @@ import (
 //   - ScriptPath is the executable it names. A relative one is resolved against initialdir, else against the current directory.
 //   - A line that is neither read nor replaced goes to RemainingFlags, and so to the job.
 //   - The parallel universe leaves the file unparsed, since its job runs on several machines.
-func parseHTCondor(path string, lines []string, _ model.Host) (*model.ScriptSpecs, error) {
+//   - A file with no time that is read here has none. Another scheduler gives it the default, since the site's own lines are lost there.
+func parseHTCondor(path string, lines []string, h model.Host) (*model.ScriptSpecs, error) {
 	lines, queue := submitStatements(lines)
 	warnReplacedSubmitLines(path, lines, queue)
 	executable, initialDir := extractHTCondorHeader(lines)
@@ -35,7 +36,11 @@ func parseHTCondor(path string, lines []string, _ model.Host) (*model.ScriptSpec
 			return nil, directives, fmt.Errorf("%s: a job on several machines is not supported", lines[i])
 		}
 	}
-	return directive.Parse(executable, lines, htcondorDirectiveLines, parseHTCondorControl, resources)
+	specs, err := directive.Parse(executable, lines, htcondorDirectiveLines, parseHTCondorControl, resources)
+	if err == nil && h.Bin == "" && specs.Spec != nil && specs.Spec.Time == 0 {
+		specs.Spec.Time = model.GetSpecDefaults().Time
+	}
+	return specs, err
 }
 
 // isParallelUniverse reports whether a line asks for the parallel universe, which HTCondor also names by its number.
@@ -201,6 +206,7 @@ func parseHTCondorControl(directives []string) (model.RuntimeConfig, []string, e
 
 // parseHTCondorResources consumes compute resource directives from the directive list.
 //   - Returns a populated ResourceSpec and any remaining (unrecognized) directives.
+//   - Time is 0 when no line sets one.
 //   - Returns a nil ResourceSpec and the reason on a parse error (unparsed).
 func parseHTCondorResources(directives []string) (*model.ResourceSpec, []string, error) {
 	defaults := model.GetSpecDefaults()
@@ -209,7 +215,6 @@ func parseHTCondorResources(directives []string) (*model.ResourceSpec, []string,
 		RanksPerNode: 1,
 		CpusPerRank:  defaults.CpusPerRank,
 		MemPerNodeMB: defaults.MemPerNodeMB,
-		Time:         defaults.Time,
 	}
 
 	var remaining []string

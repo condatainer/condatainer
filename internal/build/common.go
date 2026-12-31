@@ -144,11 +144,11 @@ func preparedPathFor(targetPath string, info BuildLockInfo) string {
 // root is also what a definition build hands apptainer as APPTAINER_TMPDIR, so
 // creating it here is what makes that directory exist.
 func ensureWorkspaceRoot(b *BuildObject) error {
-	ensure := utils.EnsureTmpSubdir
 	if b.ws.BaseRoot == config.GetTmpDir() {
-		ensure = utils.EnsurePrivateDir
-	}
-	if err := ensure(b.ws.BaseRoot); err != nil {
+		if _, err := config.EnsureTmpDir(); err != nil {
+			return fmt.Errorf("failed to create tmp dir %s: %w", b.ws.BaseRoot, err)
+		}
+	} else if err := utils.EnsureTmpSubdir(b.ws.BaseRoot); err != nil {
 		return fmt.Errorf("failed to create tmp dir %s: %w", b.ws.BaseRoot, err)
 	}
 	if err := utils.MkdirAllShared(b.ws.Root); err != nil {

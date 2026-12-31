@@ -288,6 +288,7 @@ condatainer overlay create big.img -s 40G -p large  # For a few large files
 
 - `-s` takes a size such as `20G` or `512M`. A plain number is in GiB, and [Memory and Time Values](scheduler.mdx#memory-and-time-values) lists every form.
 - `overlay resize` cannot make an overlay smaller than the files in it.
+- An overlay takes its full size on disk from the start, unless you pass `--sparse`. The Btrfs and ZFS filesystems cannot guarantee that space, so keep some disk space free there. When the disk is full, writing in the overlay can fail.
 - An overlay also has a limit on the number of files. Each file or directory uses one **inode**, and a larger overlay has more of them. `-p` sets how many it gets for its size when you create it:
 
 | Profile | Use |

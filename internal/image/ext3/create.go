@@ -108,7 +108,7 @@ func LogCreating(ctx context.Context, opts *CreateOptions) {
 }
 
 // createOverlayFile runs dd + mke2fs + debugfs to build a raw overlay at filePath.
-// The file is created sparse, then pre-allocated unless opts.Sparse.
+// The file is created sparse. Unless opts.Sparse, it is allocated before mke2fs and reserved again after it.
 func createOverlayFile(ctx context.Context, opts *CreateOptions, filePath string) error {
 	if err := tool.CheckDependencies([]string{"dd", "mke2fs", "debugfs"}); err != nil {
 		return err
@@ -130,6 +130,12 @@ func createOverlayFile(ctx context.Context, opts *CreateOptions, filePath string
 		"-F", filePath); err != nil {
 		cleanup()
 		return err
+	}
+	if !opts.Sparse {
+		if err := ReserveAgain(filePath); err != nil {
+			cleanup()
+			return err
+		}
 	}
 
 	// 3. Inject overlay structure (debugfs)
@@ -221,6 +227,27 @@ func AllocateOverlay(ctx context.Context, path string, sizeMB int, zeroFrom int6
 	}
 	if err := f.Sync(); err != nil {
 		return fmt.Errorf("allocate %s: %w", name, err)
+	}
+	return nil
+}
+
+// ReserveAgain reserves the blocks that mke2fs or resize2fs gave back while it wrote to the image file at path.
+//   - The file holds a filesystem, so it is never written to.
+//   - A filesystem without fallocate counts as done, since the tools write zeros there.
+func ReserveAgain(path string) error {
+	name := strings.TrimSuffix(filepath.Base(path), ".partial")
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return fmt.Errorf("reserve the space of %s: %w", name, err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("reserve the space of %s: %w", name, err)
+	}
+	err = fallocate(int(f.Fd()), 0, 0, info.Size())
+	if err != nil && !errors.Is(err, syscall.EOPNOTSUPP) && !errors.Is(err, syscall.ENOSYS) {
+		return fmt.Errorf("reserve the space of %s: %w", name, err)
 	}
 	return nil
 }

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/libexec"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -81,11 +82,20 @@ func refusedOutput(out string) bool {
 	return strings.Contains(out, vagueRefusal) && restriction() != noRestriction
 }
 
+// probeDir makes an empty directory to launch a container on.
+func probeDir() (string, error) {
+	scratch, err := config.EnsureTmpDir()
+	if err != nil {
+		return "", err
+	}
+	return os.MkdirTemp(scratch, "cnt-userns-probe-")
+}
+
 // blocked reports whether b is refused a user namespace, by launching it on an empty directory.
 //   - An apptainer that is allowed gets past the namespace and fails on the missing command.
 //   - It is asked only after a launch failed, so a working launch never pays for it.
 func (b Bin) blocked() bool {
-	dir, err := os.MkdirTemp("", "cnt-userns-probe-")
+	dir, err := probeDir()
 	if err != nil {
 		return false
 	}
@@ -185,7 +195,7 @@ func otherApptainerOnPath(self string) string {
 // runsCommand reports whether b starts a container and runs /bin/true in it, with the host's system directories bound in.
 // It returns the launch's output, for the reason it did not.
 func (b Bin) runsCommand() (string, bool) {
-	dir, err := os.MkdirTemp("", "cnt-userns-probe-")
+	dir, err := probeDir()
 	if err != nil {
 		return err.Error(), false
 	}

@@ -1,15 +1,19 @@
 package ext3
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/image"
+	"github.com/condatainer/condatainer/internal/logging"
 )
 
 // blankImage is a sparse ext3 image of 16 MiB, with blocks of 1 KiB so that each 8 MiB is a block group.
@@ -40,6 +44,19 @@ func swapFallocate(t *testing.T, errno syscall.Errno) {
 	t.Cleanup(func() { fallocate = syscall.Fallocate })
 }
 
+// failSecondFallocate lets the first reservation through and refuses the next for lack of space.
+func failSecondFallocate(t *testing.T) {
+	t.Helper()
+	calls := 0
+	fallocate = func(int, uint32, int64, int64) error {
+		if calls++; calls > 1 {
+			return syscall.ENOSPC
+		}
+		return nil
+	}
+	t.Cleanup(func() { fallocate = syscall.Fallocate })
+}
+
 // Growing by several block groups puts tables of the filesystem in the part that is zeroed.
 func TestResizeGrowsASoundImageWithoutFallocate(t *testing.T) {
 	path := blankImage(t)
@@ -50,12 +67,64 @@ func TestResizeGrowsASoundImageWithoutFallocate(t *testing.T) {
 	if out, err := exec.Command("e2fsck", "-f", "-n", path).CombinedOutput(); err != nil {
 		t.Errorf("the grown image is damaged: %v\n%s", err, out)
 	}
-	info, err := os.Stat(path)
+}
+
+func TestResizeReservesAGrownImageUnlessSparse(t *testing.T) {
+	for _, sparse := range []bool{false, true} {
+		path := blankImage(t)
+		opts := packOpts(path, 16)
+		opts.Sparse = sparse
+		if err := CreateDirectly(context.Background(), opts); err != nil {
+			t.Fatal(err)
+		}
+		if err := Resize(context.Background(), path, 256, sparse); err != nil {
+			t.Fatal(err)
+		}
+		if got := allocatedBytes(t, path); (got < 256<<20) != sparse {
+			t.Errorf("sparse %v: %d bytes on disk of %d", sparse, got, 256<<20)
+		}
+		if out, err := exec.Command("e2fsck", "-f", "-n", path).CombinedOutput(); err != nil {
+			t.Errorf("sparse %v: the grown image is damaged: %v\n%s", sparse, err, out)
+		}
+	}
+}
+
+func TestResizeKeepsAGrownImageItCannotReserveAgain(t *testing.T) {
+	path := blankImage(t)
+	failSecondFallocate(t)
+	var log bytes.Buffer
+	ctx := logging.WithLogger(context.Background(), slog.New(slog.NewTextHandler(&log, nil)))
+	if err := Resize(ctx, path, 64, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(log.String(), "level=WARN") || !strings.Contains(log.String(), syscall.ENOSPC.Error()) {
+		t.Errorf("no warning about the space:\n%s", log.String())
+	}
+	stats, err := GetStats(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := info.Sys().(*syscall.Stat_t).Blocks * 512; got < 48<<20 {
-		t.Errorf("%d bytes are on disk, want the added 48 MiB", got)
+	if got := stats.TotalBlocks * stats.BlockSize; got != 64<<20 {
+		t.Errorf("filesystem is %d bytes, want %d", got, 64<<20)
+	}
+}
+
+func TestResizeKeepsAShrunkImageItCannotReserve(t *testing.T) {
+	path := blankImage(t)
+	swapFallocate(t, syscall.ENOSPC)
+	var log bytes.Buffer
+	ctx := logging.WithLogger(context.Background(), slog.New(slog.NewTextHandler(&log, nil)))
+	if err := Resize(ctx, path, 8, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(log.String(), "level=WARN") || !strings.Contains(log.String(), syscall.ENOSPC.Error()) {
+		t.Errorf("no warning about the space:\n%s", log.String())
+	}
+	if info, err := os.Stat(path); err != nil || info.Size() != 8<<20 {
+		t.Errorf("the file is %v, %v; want 8 MiB", info.Size(), err)
+	}
+	if out, err := exec.Command("e2fsck", "-f", "-n", path).CombinedOutput(); err != nil {
+		t.Errorf("the image is damaged: %v\n%s", err, out)
 	}
 }
 

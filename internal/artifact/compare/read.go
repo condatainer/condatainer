@@ -14,6 +14,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact"
 	"github.com/condatainer/condatainer/internal/artifact/key"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/image/tool"
 )
@@ -124,7 +125,11 @@ func differingKey(live, recorded []meta.EnvVar) string {
 //   - An image whose runtime.json disagrees gets no keys, so no caller takes it for the recorded build.
 //   - It does not prove the payload matches the keys. That needs a signature policy.
 func Read(imagePath string) (Artifact, error) {
-	dir, err := os.MkdirTemp("", "cnt-compare-")
+	scratch, err := config.EnsureTmpDir()
+	if err != nil {
+		return Artifact{}, fmt.Errorf("failed to create scratch dir: %w", err)
+	}
+	dir, err := os.MkdirTemp(scratch, "cnt-compare-")
 	if err != nil {
 		return Artifact{}, fmt.Errorf("failed to create scratch dir: %w", err)
 	}

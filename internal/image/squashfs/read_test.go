@@ -41,6 +41,12 @@ func TestDamagedArchiveIsCorrupt(t *testing.T) {
 	if err := ReadAll(context.Background(), good); err != nil {
 		t.Errorf("a good archive: %v", err)
 	}
+	t.Setenv("CNT_TMPDIR", t.TempDir())
+	t.Setenv("TMPDIR", filepath.Join(dir, "gone"))
+	bin, _ := unsquashfsBin()
+	if got, err := catExtractFile(bin, good, "data", 0); err != nil || !bytes.Equal(got, content) {
+		t.Errorf("a file extracted with TMPDIR gone: %d bytes, %v", len(got), err)
+	}
 
 	archive, err := os.ReadFile(good)
 	if err != nil {

@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -97,7 +98,11 @@ func compose(metaDir string, deps []Dep, open func(Dep) (string, func(), error))
 
 // extractDep unpacks a dependency image's /.cnt to a scratch directory.
 func extractDep(dep Dep) (string, func(), error) {
-	staging, err := os.MkdirTemp("", "cnt-capsule-")
+	scratch, err := config.EnsureTmpDir()
+	if err != nil {
+		return "", nil, fmt.Errorf("failed to create capsule staging dir: %w", err)
+	}
+	staging, err := os.MkdirTemp(scratch, "cnt-capsule-")
 	if err != nil {
 		return "", nil, fmt.Errorf("failed to create capsule staging dir: %w", err)
 	}

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image/tool"
 	"github.com/condatainer/condatainer/internal/toolpath"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -121,7 +122,11 @@ func classifyStderr(stderr, sqfPath string) error {
 // resolved manually, since single-file extraction yields a dangling link while
 // -cat follows links itself.
 func catExtractFile(bin, sqfPath, filePath string, offset int64) ([]byte, error) {
-	tmpDir, err := os.MkdirTemp("", "cnt-sqf-cat-")
+	scratch, err := config.EnsureTmpDir()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", tool.ErrUnreadable, err)
+	}
+	tmpDir, err := os.MkdirTemp(scratch, "cnt-sqf-cat-")
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", tool.ErrUnreadable, err)
 	}

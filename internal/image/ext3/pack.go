@@ -84,6 +84,11 @@ func Pack(ctx context.Context, stage string, opts *CreateOptions) error {
 	if err := tool.RunCommandBound(ctx, "pack", opts.Path, "mke2fs", mkfs...); err != nil {
 		return err
 	}
+	if !opts.Sparse {
+		if err := ReserveAgain(partial); err != nil {
+			return err
+		}
+	}
 	if chown {
 		if _, err := ChownRecursively(ctx, partial, opts.UID, opts.GID, "/"); err != nil {
 			return err

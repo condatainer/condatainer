@@ -3,6 +3,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -116,50 +117,59 @@ func GetBaseImage() (string, error) {
 		name, strings.Join(GetImageSearchPaths(), ", "))
 }
 
-// tmpRoots returns the directories for temporary files on this machine, leaving out the ones not set:
-//  1. CNT_TMPDIR
-//  2. the scheduler's node-local directory
-//  3. TMPDIR
-//  4. /tmp
-func tmpRoots() []string {
-	vars := []string{"CNT_TMPDIR"}
+// ErrTmpDir marks a CNT_TMPDIR that cannot be used.
+var ErrTmpDir = errors.New("CNT_TMPDIR cannot be used")
+
+// machineTmpRoot returns the first directory for temporary files that this machine offers and the user can write to:
+//  1. the scheduler's node-local directory
+//  2. TMPDIR
+//  3. /tmp
+//
+// A job inherits the variables of the shell or job that submitted it, and those can name a directory of another node.
+func machineTmpRoot() string {
+	var vars []string
 	for _, s := range jobenv.Schedulers {
 		vars = append(vars, s.TmpDir)
 	}
-	vars = append(vars, "TMPDIR")
-	var roots []string
-	for _, name := range vars {
-		if v := os.Getenv(name); v != "" {
-			roots = append(roots, v)
-		}
-	}
-	return append(roots, "/tmp")
-}
-
-// GetRunTmpDir returns the first of tmpRoots that exists, for a script to write its temporary files to.
-//   - A job inherits the variables of the shell or job that submitted it, and those can name a directory of another node.
-func GetRunTmpDir() string {
-	for _, dir := range tmpRoots() {
-		if utils.DirExists(dir) {
+	for _, name := range append(vars, "TMPDIR") {
+		if dir := os.Getenv(name); dir != "" && utils.CanWriteToDir(dir) {
 			return dir
 		}
 	}
 	return "/tmp"
 }
 
-// GetTmpDir returns the fast tmp directory for builds and node-local work: cnt-$USER under the first of tmpRoots, so users do not collide.
+// GetRunTmpDir returns the directory for a script's temporary files: CNT_TMPDIR when it exists, else machineTmpRoot.
+func GetRunTmpDir() string {
+	if dir := os.Getenv("CNT_TMPDIR"); dir != "" && utils.DirExists(dir) {
+		return dir
+	}
+	return machineTmpRoot()
+}
+
+// GetTmpDir returns the fast tmp directory for builds and node-local work: cnt-$USER under CNT_TMPDIR when it is set, else under machineTmpRoot.
+//   - CNT_TMPDIR is the user's choice, so it is returned even when it cannot be used. EnsureTmpDir reports that.
 func GetTmpDir() string {
 	user := os.Getenv("USER")
 	if user == "" {
 		user = "condatainer"
 	}
-	return filepath.Join(tmpRoots()[0], "cnt-"+user)
+	root := os.Getenv("CNT_TMPDIR")
+	if root == "" {
+		root = machineTmpRoot()
+	}
+	return filepath.Join(root, "cnt-"+user)
 }
 
 // EnsureTmpDir makes GetTmpDir private to the user and returns it.
+//   - A CNT_TMPDIR that does not exist is made. One that cannot be used is an ErrTmpDir.
 func EnsureTmpDir() (string, error) {
 	dir := GetTmpDir()
-	return dir, utils.EnsurePrivateDir(dir)
+	err := utils.EnsurePrivateDir(dir)
+	if err != nil && os.Getenv("CNT_TMPDIR") != "" {
+		err = fmt.Errorf("%w: %w", ErrTmpDir, err)
+	}
+	return dir, err
 }
 
 // GetWritableTmpDir returns the first writable tmp directory under the data dirs: the stable root, for work too large or too long-lived for node-local scratch.

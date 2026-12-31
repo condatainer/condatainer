@@ -449,6 +449,15 @@ func TestReadsFromARealArchive(t *testing.T) {
 	}
 }
 
+func TestReadUsesCNTTmpDirBeforeTMPDIR(t *testing.T) {
+	image := pack(t, starIndex())
+	t.Setenv("CNT_TMPDIR", t.TempDir())
+	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "gone"))
+	if _, err := Read(image); err != nil {
+		t.Errorf("Read: %v", err)
+	}
+}
+
 // An image carrying no keys makes no claim: unverifiable rather than different.
 func TestAnUnkeyedImageIsUnverifiable(t *testing.T) {
 	a := read(t, build{name: "ubuntu24/base", typ: artifact.TypeOS, format: "def"})

@@ -15,6 +15,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/capsule"
 	"github.com/condatainer/condatainer/internal/artifact/compare"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
+	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/store"
@@ -97,7 +98,11 @@ func Pin(root, request, target string, opts PinOptions) (*Pinned, error) {
 		}
 	}
 
-	staging, err := os.MkdirTemp("", "cnt-select-")
+	scratch, err := config.EnsureTmpDir()
+	if err != nil {
+		return nil, err
+	}
+	staging, err := os.MkdirTemp(scratch, "cnt-select-")
 	if err != nil {
 		return nil, err
 	}

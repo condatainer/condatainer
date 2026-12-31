@@ -137,6 +137,29 @@ write /dev/null ".wh.my tool"`)
 	}
 }
 
+// A TMPDIR that is not in the job does not stop the pack.
+func TestPackWithATmpdirTheJobDoesNotSee(t *testing.T) {
+	requireSquashfs(t)
+	t.Setenv("CNT_TMPDIR", t.TempDir())
+	target := filepath.Join(artifactDir(t), "frozen.sqf")
+	img := newImage(t, `cd upper
+mkdir usr`)
+	ctx := context.Background()
+	entries, err := ext3.Walk(ctx, img, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr, err := Translate(ctx, img, entries, noBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("TMPDIR", "/no-such-tmpdir")
+	if _, err := Pack(ctx, PackOptions{Image: img, Target: target, CompressArgs: "-comp zstd"}, entries, tr); err != nil {
+		t.Errorf("pack: %v", err)
+	}
+}
+
 // A whiteout the image already holds as a char 0:0 node is packed as it stands,
 // beside one translated from a marker, and no working copy is left in scratch.
 func TestPackKeepsAnExistingWhiteoutNode(t *testing.T) {

@@ -83,6 +83,9 @@
 - The cache is always written to a personal directory. A shared dir is never written to, to avoid cross-user pollution.
 - `GetWritableTmpDir` is the stable root for long-lived work. `CNT_TMPDIR` does not redirect it.
 - The fast tmp dir (`GetTmpDir`) is private to the user. `EnsureTmpDir` makes it, and every caller goes through it.
+  - Its root is `CNT_TMPDIR`, then the scheduler's directory, then `TMPDIR`, then `/tmp`.
+  - A scheduler's directory or `TMPDIR` that is missing or read-only is passed over. A job can inherit one that exists only on another node.
+  - A bad `CNT_TMPDIR` is an error. The user chose it, and a silent move to `/tmp` can fill the node's memory.
   - It is made 0700. A wider one of the user's is set to 0700.
   - A link, a file or another user's directory is refused.
   - The mode never depends on which caller ran first, since another user could list what a user runs.

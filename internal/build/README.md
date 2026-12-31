@@ -281,7 +281,7 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - Nothing is written there before a build takes its lock. A plan holds the recipe in memory, so one that is never run leaves nothing behind.
 - Every payload is written to a host directory. There is no scratch image.
 - A build that must keep small files off a quota-limited filesystem points `$CNT_TMPDIR` at local scratch.
-- The fast root is the scheduler's scratch, then `$TMPDIR`, then `/tmp`, always under `cnt-$USER`. The stable root is the first writable data-directory `tmp`, or the fast root when none is writable.
+- The fast root is `config.GetTmpDir`. The stable root is the first writable data-directory `tmp`, or the fast root when none is writable.
 - Conda builds and `app` scripts use the fast root. `data` scripts use the stable root.
 - An external `data` build keeps its intermediates beside the target, since a multi-GB payload is least able to survive a scratch quota.
 - A definition build must use the fast root, because Apptainer builds under `--fakeroot`, which NFS, Lustre, GPFS and PanFS do not support. An external `.def` cannot follow its target for the same reason.

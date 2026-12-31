@@ -210,3 +210,12 @@ func TestBlockedErrorSuggestsAWorkingApptainer(t *testing.T) {
 		t.Errorf("with no restriction shown got a suggestion: %v", err)
 	}
 }
+
+func TestProbeUsesCNTTmpDirBeforeTMPDIR(t *testing.T) {
+	bin := writeScript(t, "exit 0")
+	t.Setenv("CNT_TMPDIR", t.TempDir())
+	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "gone"))
+	if out, ok := bin.runsCommand(); !ok {
+		t.Errorf("the probe did not run: %s", out)
+	}
+}

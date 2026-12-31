@@ -4,6 +4,7 @@
 
 - A submit of more than one rank is refused.
   - A vanilla job is one HTCondor slot on one machine, and MPI across machines needs the parallel universe.
+  - So `universe = parallel` leaves a submit file unparsed. It would run as one rank.
   - MPI inside one container needs nothing from CondaTainer: the script asks for one large job and runs its own `mpiexec`.
 - A job asks for the memory of its one rank, whether the spec gave it per node or per CPU.
 - `request_memory` is written with a unit, `300MB`. A site refuses a bare number with `SUBMIT_REQUEST_MISSING_UNITS = error`.

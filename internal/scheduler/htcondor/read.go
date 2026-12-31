@@ -1,6 +1,7 @@
 package htcondor
 
 import (
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -16,6 +17,7 @@ import (
 // parseHTCondor reads a submit file, in its own key = value lines.
 //   - ScriptPath is the executable it names. A relative one is resolved against initialdir, else against the current directory.
 //   - A line that is neither read nor replaced goes to RemainingFlags, and so to the job.
+//   - The parallel universe leaves the file unparsed, since its job runs on several machines.
 func parseHTCondor(path string, lines []string, _ model.Host) (*model.ScriptSpecs, error) {
 	lines, queue := submitStatements(lines)
 	warnReplacedSubmitLines(path, lines, queue)
@@ -27,7 +29,20 @@ func parseHTCondor(path string, lines []string, _ model.Host) (*model.ScriptSpec
 			executable = abs
 		}
 	}
-	return directive.Parse(executable, lines, htcondorDirectiveLines, parseHTCondorControl, parseHTCondorResources)
+	resources := parseHTCondorResources
+	if i := slices.IndexFunc(lines, isParallelUniverse); i >= 0 {
+		resources = func(directives []string) (*model.ResourceSpec, []string, error) {
+			return nil, directives, fmt.Errorf("%s: a job on several machines is not supported", lines[i])
+		}
+	}
+	return directive.Parse(executable, lines, htcondorDirectiveLines, parseHTCondorControl, resources)
+}
+
+// isParallelUniverse reports whether a line asks for the parallel universe, which HTCondor also names by its number.
+func isParallelUniverse(line string) bool {
+	_, value, _ := strings.Cut(line, "=")
+	value = strings.TrimSpace(value)
+	return submitKey(line) == "universe" && (strings.EqualFold(value, "parallel") || value == "11")
 }
 
 // submitStatements returns the statements of a submit file before its first queue statement, and that statement.

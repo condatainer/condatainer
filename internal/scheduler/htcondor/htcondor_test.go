@@ -918,6 +918,22 @@ request_cpus = 9
 	}
 }
 
+// A job on several machines is left unparsed, so it never runs as one rank.
+func TestHTCondorParallelUniverseIsUnparsed(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "job.sub")
+	text := "Universe = Parallel\nexecutable = job.sh\nmachine_count = 4\nrequest_cpus = 2\nqueue\n"
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	specs, err := readSpecs(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !model.IsUnparsed(specs) || !strings.Contains(fmt.Sprint(specs.SpecErr), "Universe = Parallel") {
+		t.Errorf("spec = %+v, reason = %v; want unparsed, with the line named", specs.Spec, specs.SpecErr)
+	}
+}
+
 // A dependency is refused before condor_submit runs; without one the job is submitted.
 func TestHTCondorSubmitRefusesDependencies(t *testing.T) {
 	dir := t.TempDir()

@@ -807,19 +807,6 @@ func TestPbsMultiChunkParsing(t *testing.T) {
 			wantRanksPerNode: 2,
 		},
 		{
-			name: "non-uniform mpiprocs same CpusPerRank no mem",
-			lines: []string{
-				"#!/bin/bash",
-				"#PBS -l select=2:ncpus=4:mpiprocs=2+1:ncpus=8:mpiprocs=4",
-			},
-			// CpusPerRank: 4/2=2 and 8/4=2 (uniform); Nodes: 2+1=3; Ranks: 4+4=8
-			// RanksPerNode: (8+3-1)/3 = 3 (ceiling, non-uniform)
-			wantCpusPerRank:  2,
-			wantNodes:        3,
-			wantRanks:        8,
-			wantRanksPerNode: 3,
-		},
-		{
 			name: "non-uniform mem per cpu: unparsed",
 			lines: []string{
 				"#!/bin/bash",
@@ -1378,6 +1365,10 @@ func TestPbsOmpThreads(t *testing.T) {
 		{name: "fewer threads than CPUs", selectBody: "1:ncpus=16:ompthreads=8", wantUnparsed: true},
 		{name: "differs per rank", selectBody: "2:ncpus=8:mpiprocs=4:ompthreads=4", wantUnparsed: true},
 		{name: "chunks differ", selectBody: "3:ncpus=8:mpiprocs=4:ompthreads=2+1:ncpus=4:mpiprocs=2:ompthreads=1", wantUnparsed: true},
+		{name: "a last chunk with one rank", selectBody: "2:ncpus=4:mpiprocs=4+1:ncpus=1", wantWritten: "select=2:ncpus=4:mpiprocs=4:ompthreads=1+1:ncpus=1"},
+		{name: "two chunks", selectBody: "1:ncpus=4:mpiprocs=4+1:ncpus=1", wantWritten: "select=1:ncpus=4:mpiprocs=4:ompthreads=1+1:ncpus=1"},
+		{name: "several smaller chunks", selectBody: "1:ncpus=4:mpiprocs=4+3:ncpus=1", wantUnparsed: true},
+		{name: "a smaller chunk first", selectBody: "1:ncpus=2:mpiprocs=2+2:ncpus=4:mpiprocs=4", wantUnparsed: true},
 		{name: "every chunk", selectBody: "3:ncpus=8:mpiprocs=4+1:ncpus=4:mpiprocs=2", wantWritten: "select=3:ncpus=8:mpiprocs=4:ompthreads=2+1:ncpus=4:mpiprocs=2:ompthreads=2"},
 	}
 	for _, tt := range tests {

@@ -328,20 +328,19 @@ func parsePbsResourceList(resourceStr string, rs *model.ResourceSpec) (rest []st
 					return nil, fmt.Errorf("memory across + chunks is neither the same per CPU nor the same per node")
 				}
 				// CpusPerRank and memory are uniform: aggregate and populate ResourceSpec.
+				// The spec holds one number of ranks per chunk, so only the last chunk can have fewer.
 				totalNodes, totalTasks := 0, 0
-				for _, chunk := range chunks {
+				for i, chunk := range chunks {
+					nMPI, last := max(chunk.mpiprocs, 1), i == len(chunks)-1 && chunk.count == 1
+					if nMPI != firstMPI && (!last || nMPI > firstMPI) {
+						return nil, fmt.Errorf("chunks have different numbers of ranks (%d and %d); only the last chunk may have fewer", firstMPI, nMPI)
+					}
 					totalNodes += chunk.count
 					totalTasks += chunk.count * max(chunk.mpiprocs, 1)
 				}
 				rs.Nodes = totalNodes
 				rs.Ranks = totalTasks
-				// Set RanksPerNode to ceiling for cross-scheduler translation consistency
-				// (Generation will reconstruct the exact multi-chunk layout)
-				if totalNodes > 0 && totalTasks > 0 {
-					rs.RanksPerNode = (totalTasks + totalNodes - 1) / totalNodes // ceiling division
-				} else {
-					rs.RanksPerNode = 0
-				}
+				rs.RanksPerNode = firstMPI
 				rs.CpusPerRank = firstCpusPerRank
 				rs.SelectExtra = chunks[0].extra
 				if perCpuUniform {

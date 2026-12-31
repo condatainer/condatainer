@@ -84,14 +84,20 @@ func pbsDirectives(job *model.JobSpec, _ model.Host) ([]string, error) {
 				ranksPerNode = rs.Ranks / nodes
 			}
 
-			// Non-uniform distribution: Ranks explicitly set and not divisible by Nodes. Two chunks.
-			//   - Full nodes with ceil(Ranks/Nodes) ranks, then one node with the rest, when they fill the nodes exactly.
+			// The last node has fewer ranks than the ranks per node of the others.
+			lastFewer := (rs.Gpu == nil || rs.Gpu.Per == model.GpuPerRank) && rs.RanksPerNode > 0 && rs.Ranks > (nodes-1)*rs.RanksPerNode && rs.Ranks < nodes*rs.RanksPerNode
+
+			// Non-uniform distribution: Ranks does not fill the nodes evenly. Two chunks.
+			//   - Full nodes, then one node with the rest, when RanksPerNode or ceil(Ranks/Nodes) ranks fill the nodes exactly.
 			//   - Otherwise the remainder nodes have one rank more than the others, and a node with no rank is left out.
-			if rs.Ranks > 0 && nodes > 0 && rs.Ranks%nodes != 0 {
+			if rs.Ranks > 0 && nodes > 0 && (rs.Ranks%nodes != 0 || lastFewer) {
 				if gpusPerRank == 0 && rs.Gpu != nil && rs.Gpu.Count > 0 {
 					return nil, fmt.Errorf("PBS GPU jobs need the same ranks on every node, or a number of GPUs for each rank (%d ranks over %d nodes)", rs.Ranks, nodes)
 				}
 				bigTasks := (rs.Ranks + nodes - 1) / nodes
+				if lastFewer {
+					bigTasks = rs.RanksPerNode
+				}
 				bigNodes := rs.Ranks / bigTasks
 				smallTasks := rs.Ranks % bigTasks
 				smallNodes := nodes - bigNodes

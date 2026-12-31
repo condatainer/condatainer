@@ -24,6 +24,7 @@
 - PBS Pro has no working directory directive, so the job script changes into it. `#PBS -d` is TORQUE's, and `qsub` rejects it.
 - A select with several `+` chunks is accepted only when it is consistent. Otherwise it is rejected: no spec is built, and `run` refuses to submit the script.
   - CPUs per rank are the same in every chunk, and `ncpus` divides by `mpiprocs`.
+  - Every chunk has the same ranks, and a single last one may have fewer. The spec holds one number of ranks per node, so any other layout would be written back as a different one.
   - Memory is the same per CPU in every chunk, or the same per node in every chunk, or absent from all of them. Memory in some chunks only is rejected.
 - A select resource outside `ncpus`, `mpiprocs`, `ompthreads`, `mem` and `ngpus` is kept as written, in the same order, and written into every chunk.
   - Site resources such as `gpu_id` or a GPU model mean nothing to another scheduler, so only PBS writes them.

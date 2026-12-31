@@ -306,7 +306,7 @@ func TestGenerateWrapperHeadlessExportsResources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"export NCPU=4\n", "export CNT_NCPU=4\n", "export MEM=8192\n"} {
+	for _, want := range []string{"export NCPU=4\n", "export MEM=8192\n"} {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("job.sh lacks %q:\n%s", want, data)
 		}

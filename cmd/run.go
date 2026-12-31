@@ -1139,7 +1139,7 @@ func memoryGuessWarning(specs *model.ScriptSpecs) string {
 // resourceEnvSettings is the resource variables a script run here gets.
 //   - A job with more than one rank gets OMP_NUM_THREADS when it is unset, and nothing else.
 //   - When the script's directives could not be parsed (Spec == nil) the live job's resources are used.
-//   - In a job they are the job's size, set every time, so NCPU always equals CNT_NCPU. Outside a job the script and the flags decide.
+//   - In a job they are the job's size, set every time, so NCPU always equals CNT_JOB_NCPU. Outside a job the script and the flags decide.
 //   - -c replaces an OMP_NUM_THREADS that is already set, except in a job, where -c has no effect.
 func resourceEnvSettings(specs *model.ScriptSpecs) []string {
 	if scheduler.InMultiRankJob() {

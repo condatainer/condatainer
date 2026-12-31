@@ -70,19 +70,16 @@ func Isolate() (cleanup func()) {
 	return func() { os.RemoveAll(dir) }
 }
 
-// cntPrefix starts the copy of each resource variable a CondaTainer job script exports.
+// cntPrefix starts every variable of CondaTainer.
 const cntPrefix = "CNT_"
 
-// jobEnvNames are the job variables outside the scheduler prefixes: the ones PBS and CUDA set, OMP_NUM_THREADS, which PBS and a run set, each scheduler's tmp directory, and the resource variables CondaTainer exports, plain and with the CNT_ prefix, with CNT_JOB_ID, the job they describe.
+// jobEnvNames are the job variables outside the scheduler prefixes: the ones PBS and CUDA set, OMP_NUM_THREADS, which PBS and a run set, each scheduler's tmp directory, and the variables a CondaTainer job script exports.
 func jobEnvNames() []string {
-	names := []string{cntPrefix + "JOB_ID", "NCPUS", "CUDA_VISIBLE_DEVICES", "OMP_NUM_THREADS"}
+	names := []string{"NCPUS", "CUDA_VISIBLE_DEVICES", "OMP_NUM_THREADS"}
 	for _, s := range jobenv.Schedulers {
 		names = append(names, s.TmpDir)
 	}
-	for _, name := range jobenv.Resources {
-		names = append(names, name, cntPrefix+name)
-	}
-	return names
+	return slices.Concat(names, jobenv.Resources, jobenv.Internal)
 }
 
 // jobEnv lists the names of the job variables in the environment.

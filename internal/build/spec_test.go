@@ -342,9 +342,9 @@ func TestBuildEnvTakesTheJobAllocation(t *testing.T) {
 	testenv.ClearJobEnvFor(t)
 	t.Setenv("SLURM_JOB_ID", "1")
 	t.Setenv("CNT_JOB_ID", "1")
-	t.Setenv("CNT_NCPU", "4")
-	t.Setenv("CNT_MEM", "16384")
-	t.Setenv("CNT_NRANK", "1")
+	t.Setenv("CNT_JOB_NCPU", "4")
+	t.Setenv("CNT_JOB_MEM", "16384")
+	t.Setenv("CNT_JOB_NRANK", "1")
 	for name, rs := range map[string]*model.ResourceSpec{
 		"per-node memory": {CpusPerRank: 2, MemPerNodeMB: 3072},
 		"per-CPU memory":  {CpusPerRank: 2, MemPerCpuMB: 1024},
@@ -387,11 +387,8 @@ func TestBuildEnvFromSpec(t *testing.T) {
 	if env["CNT_LEVEL"] != "1" {
 		t.Errorf("CNT_LEVEL = %q", env["CNT_LEVEL"])
 	}
-	// The resource variables come under a short name and a CNT_ copy.
-	for _, name := range []string{"NCPU", "CNT_NCPU"} {
-		if _, ok := env[name]; !ok {
-			t.Errorf("%s missing; resource vars are part of the contract", name)
-		}
+	if _, ok := env["NCPU"]; !ok {
+		t.Error("NCPU missing; resource vars are part of the contract")
 	}
 }
 

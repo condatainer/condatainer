@@ -8,7 +8,7 @@ import (
 var jobSample = map[string]string{
 	"SLURM_JOB_ID": "1", "SLURM_NTASKS": "8", "PBS_JOBID": "1.srv", "NCPUS": "4", "LSB_JOBID": "2", "SBATCH_ACCOUNT": "a", "LSF_TMPDIR": "/lsf",
 	"_CONDOR_JOB_AD": "/ad", "CUDA_VISIBLE_DEVICES": "0,1", "OMP_NUM_THREADS": "16",
-	"NCPU": "4", "MEM": "1024", "NRANK": "8", "CNT_NCPU": "4", "CNT_NRANK": "8",
+	"NCPU": "4", "MEM": "1024", "CNT_JOB_NCPU": "4", "CNT_JOB_NRANK": "8", "CNT_JOB_ID": "1",
 }
 
 // Variables that are not about a job stay.

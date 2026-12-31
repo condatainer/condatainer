@@ -21,7 +21,7 @@ One interface over SLURM, PBS, LSF and HTCondor: submit, parse a script's direct
 - **Unparsed.** When geometry cannot be resolved, `run`, builds and restore refuse the script, since there is nothing to regenerate it from.
   - Callers tell the three states apart: no directives, parsed, unparsed.
 - A directive that changes the CPUs, ranks or nodes a job gets, in a way the geometry cannot hold, leaves the script unparsed.
-  - Passing it through would make the exported `NCPU`, `MEM` and `NRANK` wrong.
+  - Passing it through would make the exported `NCPU` and `MEM` wrong.
   - Other directives pass through as written.
 - A line may hold several options, and a short option its value joined, as the scheduler reads them.
   - An option that is not read is written before the values CondaTainer writes, which replace it. So an unread form of a resource is lost, not only unknown.
@@ -40,7 +40,7 @@ One interface over SLURM, PBS, LSF and HTCondor: submit, parse a script's direct
   - Every parser starts from them, so a script that sets some resources gets the rest from the settings.
 - A run takes each resource from the first of these that sets it: job's allocation > flags > script's resources > defaults.
   - The job's allocation counts only in a job with one rank. Flags are ignored there.
-  - The job's allocation is the `CNT_*` exports of the job script, else the scheduler's own variables.
+  - The job's allocation is the `CNT_JOB_*` exports of the job script, else the scheduler's own variables.
 - A build passes its own defaults, and the script layer applies only when it has directives.
   - A script without any gets scheduler defaults filled in, and those must not replace the build's.
 
@@ -52,7 +52,7 @@ One interface over SLURM, PBS, LSF and HTCondor: submit, parse a script's direct
 Run side.
 
 - The allocation of a job with one rank is the run's resources, and it wins over the script's headers.
-  - A run in a job sets them from the job's size every time, so `NCPU` always equals `CNT_NCPU`.
+  - A run in a job sets them from the job's size every time, so `NCPU` always equals `CNT_JOB_NCPU`.
   - A job that CondaTainer's job script started has the same values already.
   - Outside a job the script and the flags decide, and they set the variables.
   - A job that reports no memory gets `MEM` from the script's `#MEM` or the `scheduler.mem` setting, and a warning says it is a guess.
@@ -60,8 +60,8 @@ Run side.
     - A script whose directives did not parse has no fallback. It gets the job's memory or none.
 - A job with more than one rank, an MPI job, is not read.
   - `mpiexec` and the tool place the ranks, and each rank gets the MPI library's variables.
-  - The only read of ranks is their count, as a yes or no, from `CNT_NRANK`.
-  - A job started without CondaTainer has no `CNT_NRANK` and counts as one rank. Its size is the user's to read from the scheduler's own variables.
+  - The only read of ranks is their count, as a yes or no, from `CNT_JOB_NRANK`.
+  - A job started without CondaTainer has no `CNT_JOB_NRANK` and counts as one rank. Its size is the user's to read from the scheduler's own variables.
   - Only an unset `OMP_NUM_THREADS` is filled, from the CPUs of one rank.
 - `-c`, `-m`, `-t` and `-g` have no effect in a job, since the allocation is fixed.
   - They warn and never fail, so one wrapper command works on a laptop and in a job.
@@ -147,21 +147,21 @@ Both sides.
   - `NCPU` is the CPUs of one rank, not threads. `MEM` is the memory of one rank, in MB.
   - Ranks with no node count share the memory of a node that the scheduler fills as it likes. The job divides it by the ranks of its fullest node.
     - `mpiexec` passes one `MEM` to every rank, so it has to fit where the ranks are closest together.
-  - `NNODE`, `NRANK` and `NRANK_PER_NODE` give the layout. Only a job script header exports them. A run, `exec` and `e` never set them. Only `CNT_NRANK` is read back, for the rank count.
+  - A program takes its rank and the number of ranks from `mpiexec`. CondaTainer gives it neither.
+- `CNT_JOB_*` are for CondaTainer itself. Only a job script sets them, so one pattern covers them all.
 - Every job script exports the variables, written by one helper for all four schedulers.
-  - Each is exported under its short name and as `CNT_<name>`. `OMP_NUM_THREADS` is not one of them.
+  - It writes the short names and the `CNT_JOB_*` ones. `OMP_NUM_THREADS` is not one of them.
   - A job with no parsed spec exports nothing.
-  - One `unset` line of every name and its `CNT_` copy comes first, so a layout variable the submitting shell had, and this job leaves out, does not survive.
+  - One `unset` line of every name comes first, so a memory variable the submitting shell had, and this job leaves out, does not survive.
 - Which scheduler can be used and which scheduler's job this is are two questions. `Find` answers the first from the commands on `PATH`, `JobKind` the second from the job's variables.
   - A container in a job, and a compute node at some sites, have no scheduler command. The job's ID and resources are still needed there: a build job knows its own lock by the ID.
-- `CurrentJobResources` reads the CPUs, the memory, the GPUs and the rank count. The rank count is `CNT_NRANK` only.
-  - It reads the `CNT_` copies first, so a user's own `NCPU` cannot change what is read. Only then does it read the scheduler's own variables.
+- `CurrentJobResources` reads the CPUs, the memory, the GPUs and the rank count. The rank count is `CNT_JOB_NRANK` only.
+  - It reads the `CNT_JOB_*` ones first, so a user's own `NCPU` cannot change what is read. Only then does it read the scheduler's own variables.
   - The exports describe the job as submitted. `CNT_JOB_ID` records which job that is, as the value of the scheduler's variable that every job has.
   - A job that a script inside another job submits by hand inherits the other job's exports. They are not read, since `CNT_JOB_ID` differs. Its shell still holds them under the short names until a run sets its own.
   - An `srun` or `mpiexec` step inherits them too, and a step with another shape reads the job's values.
-- Each reader works without the `CNT_` exports, since a job submitted without CondaTainer has none.
+- Each reader works without the `CNT_JOB_*` exports, since a job submitted without CondaTainer has none.
   - A reader reads the variables its scheduler documents. A scheduler that documents none with a running job's memory gives none.
-- `NRANK_PER_NODE` is absent when the layout is free, not defaulted.
 - When ranks do not divide evenly across nodes, ranks per node rounds up. The script then enforces the layout the memory figure assumed.
 - A build is one rank, so its `NCPU` is all the CPUs it was given.
 

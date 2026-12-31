@@ -5,7 +5,8 @@ import "testing"
 func TestOwner(t *testing.T) {
 	cases := map[string]string{
 		"MEM_GB":               "CondaTainer",
-		"CNT_NCPU":             "CondaTainer",
+		"CNT_JOB_NCPU":         "CondaTainer",
+		"NRANK":                "",
 		"CNT_HELPER_PORT":      "",
 		"PATH":                 "",
 		"NCPUS":                "",

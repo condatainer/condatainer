@@ -1,6 +1,7 @@
 package jobscript
 
 import (
+	"maps"
 	"os"
 	"os/exec"
 	"slices"
@@ -17,12 +18,8 @@ func TestWriteResourceExports(t *testing.T) {
 	writeResourceExports(&b, schedulertest.HybridSpec(), "SLURM_JOB_ID")
 	got := b.String()
 	for _, want := range []string{
-		"export NNODE=2\n", "export CNT_NNODE=2\n",
-		"export NRANK=8\n", "export CNT_NRANK=8\n",
-		"export NRANK_PER_NODE=4\n", "export CNT_NRANK_PER_NODE=4\n",
-		"export NCPU=2\n", "export CNT_NCPU=2\n",
-		"export MEM=4096\n", "export CNT_MEM=4096\n",
-		"export MEM_GB=4\n", "export CNT_MEM_GB=4\n",
+		"export NCPU=2\n", "export MEM=4096\n", "export MEM_GB=4\n",
+		"export CNT_JOB_NRANK=8\n", "export CNT_JOB_NCPU=2\n", "export CNT_JOB_MEM=4096\n",
 		"export CNT_JOB_ID=\"$SLURM_JOB_ID\"\n",
 	} {
 		if !strings.Contains(got, want) {
@@ -44,7 +41,7 @@ func TestWriteResourceExportsUnsetsFirst(t *testing.T) {
 		t.Fatalf("the first line is %q, want an unset line", line)
 	}
 	unset := strings.Fields(line)[1:]
-	for _, kv := range ResourceEnvVars(schedulertest.HybridSpec()) {
+	for _, kv := range slices.Concat(ResourceEnvVars(schedulertest.HybridSpec()), InternalEnvVars(schedulertest.HybridSpec())) {
 		name, _, _ := strings.Cut(kv, "=")
 		if !slices.Contains(unset, name) {
 			t.Errorf("%s is exported but not unset", name)
@@ -121,12 +118,10 @@ func TestResourceEnvVars(t *testing.T) {
 				MemPerNodeMB: 32768,
 			},
 			wantVars: map[string]string{
-				"NNODE":          "1",
-				"NRANK":          "1",
-				"NCPU":           "8",
-				"NRANK_PER_NODE": "1",
-				"MEM":            "32768", // 32768 / 1 task
-				"MEM_GB":         "32",
+				"CNT_JOB_NRANK": "1",
+				"NCPU":          "8",
+				"MEM":           "32768", // 32768 / 1 task
+				"MEM_GB":        "32",
 			},
 		},
 		{
@@ -139,12 +134,10 @@ func TestResourceEnvVars(t *testing.T) {
 				MemPerCpuMB:  4096,
 			},
 			wantVars: map[string]string{
-				"NNODE":          "2",
-				"NRANK":          "16",
-				"NCPU":           "1",
-				"NRANK_PER_NODE": "8",
-				"MEM":            "4096", // 4096 * 1 CPU/task
-				"MEM_GB":         "4",
+				"CNT_JOB_NRANK": "16",
+				"NCPU":          "1",
+				"MEM":           "4096", // 4096 * 1 CPU/task
+				"MEM_GB":        "4",
 			},
 		},
 		{
@@ -157,12 +150,10 @@ func TestResourceEnvVars(t *testing.T) {
 				MemPerNodeMB: 65536,
 			},
 			wantVars: map[string]string{
-				"NNODE":          "2",
-				"NRANK":          "8",
-				"NCPU":           "4",
-				"NRANK_PER_NODE": "4",
-				"MEM":            "16384", // 65536 / 4 tasks/node
-				"MEM_GB":         "16",
+				"CNT_JOB_NRANK": "8",
+				"NCPU":          "4",
+				"MEM":           "16384", // 65536 / 4 tasks/node
+				"MEM_GB":        "16",
 			},
 		},
 		{
@@ -175,11 +166,10 @@ func TestResourceEnvVars(t *testing.T) {
 				MemPerCpuMB:  8192,
 			},
 			wantVars: map[string]string{
-				"NNODE":  "2",
-				"NRANK":  "7",
-				"NCPU":   "1",
-				"MEM":    "8192", // 8192 * 1 CPU/task
-				"MEM_GB": "8",
+				"CNT_JOB_NRANK": "7",
+				"NCPU":          "1",
+				"MEM":           "8192", // 8192 * 1 CPU/task
+				"MEM_GB":        "8",
 			},
 		},
 		{
@@ -192,11 +182,10 @@ func TestResourceEnvVars(t *testing.T) {
 				MemPerCpuMB:  8192,
 			},
 			wantVars: map[string]string{
-				"NNODE":  "1", // Defaults to 1
-				"NRANK":  "7",
-				"NCPU":   "1",
-				"MEM":    "8192", // 8192 * 1 CPU/task
-				"MEM_GB": "8",
+				"CNT_JOB_NRANK": "7",
+				"NCPU":          "1",
+				"MEM":           "8192", // 8192 * 1 CPU/task
+				"MEM_GB":        "8",
 			},
 		},
 		{
@@ -209,12 +198,10 @@ func TestResourceEnvVars(t *testing.T) {
 				MemPerCpuMB:  2048,
 			},
 			wantVars: map[string]string{
-				"NNODE":          "1", // Defaults to 1
-				"NRANK":          "1",
-				"NCPU":           "16",
-				"NRANK_PER_NODE": "1",
-				"MEM":            "32768", // 2048 * 16 CPUs/task
-				"MEM_GB":         "32",
+				"CNT_JOB_NRANK": "1",
+				"NCPU":          "16",
+				"MEM":           "32768", // 2048 * 16 CPUs/task
+				"MEM_GB":        "32",
 			},
 		},
 		{
@@ -226,19 +213,16 @@ func TestResourceEnvVars(t *testing.T) {
 				CpusPerRank:  2,
 			},
 			wantVars: map[string]string{
-				"NNODE":          "2",
-				"NRANK":          "8",
-				"NCPU":           "2",
-				"NRANK_PER_NODE": "4",
+				"CNT_JOB_NRANK": "8",
+				"NCPU":          "2",
 			},
 		},
 		{
 			name: "Minimal defaults: nil ResourceSpec",
 			rs:   nil,
 			wantVars: map[string]string{
-				"NNODE": "1",
-				"NRANK": "1",
-				"NCPU":  "1",
+				"CNT_JOB_NRANK": "1",
+				"NCPU":          "1",
 			},
 		},
 		{
@@ -249,57 +233,28 @@ func TestResourceEnvVars(t *testing.T) {
 				CpusPerRank:  2,
 			},
 			wantVars: map[string]string{
-				"NNODE":          "2",
-				"NRANK":          "8", // 2 * 4
-				"NCPU":           "2",
-				"NRANK_PER_NODE": "4",
+				"CNT_JOB_NRANK": "8", // 2 * 4
+				"NCPU":          "2",
 			},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			envVars := ResourceEnvVars(tt.rs)
-
-			// Convert slice to map for easier checking
-			gotMap := make(map[string]string)
-			for _, env := range envVars {
-				parts := strings.SplitN(env, "=", 2)
-				if len(parts) == 2 {
-					gotMap[parts[0]] = parts[1]
-				}
+			got := map[string]string{}
+			for _, kv := range slices.Concat(ResourceEnvVars(tt.rs), InternalEnvVars(tt.rs)) {
+				k, v, _ := strings.Cut(kv, "=")
+				got[k] = v
 			}
-
-			// Check expected variables exist with correct values, and that each has a CNT_ copy
-			// with the same value.
-			if v, exists := gotMap["OMP_NUM_THREADS"]; exists {
-				t.Errorf("OMP_NUM_THREADS = %q is set; only a run sets it", v)
+			// CondaTainer's own copies hold the same values. A value the spec cannot fill is left out, not defaulted.
+			want := maps.Clone(tt.wantVars)
+			want["CNT_JOB_NCPU"] = want["NCPU"]
+			if mem, ok := want["MEM"]; ok {
+				want["CNT_JOB_MEM"] = mem
 			}
-			for key, wantVal := range tt.wantVars {
-				names := []string{key, "CNT_" + key}
-				for _, name := range names {
-					gotVal, exists := gotMap[name]
-					if !exists {
-						t.Errorf("Expected variable %s not found in output", name)
-						continue
-					}
-					if gotVal != wantVal {
-						t.Errorf("Variable %s = %q; want %q", name, gotVal, wantVal)
-					}
-				}
+			if !maps.Equal(got, want) {
+				t.Errorf("got %v, want %v", got, want)
 			}
-
-			// Variables the spec cannot fill are left out, not defaulted.
-			for _, key := range []string{"NRANK_PER_NODE", "MEM", "MEM_GB"} {
-				if _, want := tt.wantVars[key]; !want {
-					for _, name := range []string{key, "CNT_" + key} {
-						if v, exists := gotMap[name]; exists {
-							t.Errorf("Variable %s = %q is set; want it absent", name, v)
-						}
-					}
-				}
-			}
-
 		})
 	}
 }
@@ -316,20 +271,20 @@ func TestGivenMemReplacesTheScripts(t *testing.T) {
 		nodes string
 		want  string
 	}{
-		{"for a node", perNode, "2048", "", "2048 2 2048 2"},
-		{"for a node of 4 ranks", ranks, "8192", "1", "2048 2 2048 2"},
-		{"for a CPU", perCpu, "2048", "", "4096 4 4096 4"},
-		{"none", perNode, "", "", "4096 4 4096 4"},
-		{"no number", perNode, "all", "", "4096 4 4096 4"},
-		{"shared on nodes that differ", free, "8192", "2 4(x2) 1", "2048 2 2048 2"},
-		{"shared, with the script's memory", free, "", "2 2", "2048 2 2048 2"},
-		{"shared on nodes that are not known", free, "", "", "409 0 409 0"},
+		{"for a node", perNode, "2048", "", "2048 2 2048"},
+		{"for a node of 4 ranks", ranks, "8192", "1", "2048 2 2048"},
+		{"for a CPU", perCpu, "2048", "", "4096 4 4096"},
+		{"none", perNode, "", "", "4096 4 4096"},
+		{"no number", perNode, "all", "", "4096 4 4096"},
+		{"shared on nodes that differ", free, "8192", "2 4(x2) 1", "2048 2 2048"},
+		{"shared, with the script's memory", free, "", "2 2", "2048 2 2048"},
+		{"shared on nodes that are not known", free, "", "", "409 0 409"},
 	} {
 		var script strings.Builder
 		script.WriteString("set -u\n")
 		writeResourceExports(&script, c.rs, "GIVEN")
 		writeGivenMem(&script, c.rs, "GIVEN", "$NODES")
-		script.WriteString("echo $MEM $MEM_GB $CNT_MEM $CNT_MEM_GB\n")
+		script.WriteString("echo $MEM $MEM_GB $CNT_JOB_MEM\n")
 		cmd := exec.Command("bash", "-c", script.String())
 		cmd.Env = append(os.Environ(), "GIVEN="+c.given, "NODES="+c.nodes)
 		out, err := cmd.CombinedOutput()

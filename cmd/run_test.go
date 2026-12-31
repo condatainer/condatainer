@@ -228,9 +228,9 @@ func TestEffectiveResourceSpecInAJob(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			setPlace(t, true, false)
 			setRunSubmit(t, tc.sub)
-			t.Setenv("CNT_NRANK", "1")
+			t.Setenv("CNT_JOB_NRANK", "1")
 			t.Setenv("CNT_JOB_ID", "1")
-			t.Setenv("CNT_NCPU", "4")
+			t.Setenv("CNT_JOB_NCPU", "4")
 			got := effectiveResourceSpec(specs)
 			if got.CpusPerRank != tc.cpus || got.GetRanks() != tc.ranks {
 				t.Errorf("got %d CPUs, %d ranks; want %d, %d", got.CpusPerRank, got.GetRanks(), tc.cpus, tc.ranks)
@@ -243,10 +243,10 @@ func TestEffectiveResourceSpecInAJob(t *testing.T) {
 func jobEnv(t *testing.T, tasks string) {
 	t.Helper()
 	setPlace(t, true, false)
-	t.Setenv("CNT_NRANK", tasks)
+	t.Setenv("CNT_JOB_NRANK", tasks)
 	t.Setenv("CNT_JOB_ID", "1")
-	t.Setenv("CNT_NCPU", "4")
-	t.Setenv("CNT_MEM", "16384")
+	t.Setenv("CNT_JOB_NCPU", "4")
+	t.Setenv("CNT_JOB_MEM", "16384")
 	t.Setenv("OMP_NUM_THREADS", "")
 }
 
@@ -259,7 +259,7 @@ func envMap(env []string) map[string]string {
 	return m
 }
 
-// A script in a one-task job gets the job's CPUs and memory and no rank variable. An OMP_NUM_THREADS that is set stays.
+// A script in a one-task job gets the job's CPUs and memory and none of the internal variables. An OMP_NUM_THREADS that is set stays.
 func TestResourceEnvInASingleTaskJob(t *testing.T) {
 	jobEnv(t, "1")
 	specs := &model.ScriptSpecs{HasDirectives: true, Spec: &model.ResourceSpec{CpusPerRank: 2, MemPerNodeMB: 1024}}
@@ -268,7 +268,7 @@ func TestResourceEnvInASingleTaskJob(t *testing.T) {
 		if got["NCPU"] != "4" || got["MEM"] != "16384" || got["OMP_NUM_THREADS"] != "4" {
 			t.Errorf("%s: NCPU=%s MEM=%s OMP_NUM_THREADS=%s, want the job's 4, 16384, 4", name, got["NCPU"], got["MEM"], got["OMP_NUM_THREADS"])
 		}
-		for _, k := range []string{"NRANK", "NNODE", "NRANK_PER_NODE", "CNT_NRANK"} {
+		for _, k := range []string{"CNT_JOB_NRANK", "CNT_JOB_NCPU", "CNT_JOB_MEM"} {
 			if _, ok := got[k]; ok {
 				t.Errorf("%s sets %s", name, k)
 			}
@@ -281,22 +281,22 @@ func TestResourceEnvInASingleTaskJob(t *testing.T) {
 	}
 }
 
-// In a job a run sets the job's size every time, so NCPU equals CNT_NCPU. Outside a job the script and the flags decide.
+// In a job a run sets the job's size every time, so NCPU equals CNT_JOB_NCPU. Outside a job the script and the flags decide.
 func TestResourceEnvInAJobIsTheJobs(t *testing.T) {
 	specs := &model.ScriptSpecs{HasDirectives: true, Spec: &model.ResourceSpec{CpusPerRank: 3, MemPerNodeMB: 1024}}
 
 	t.Run("a job a job script started", func(t *testing.T) {
-		jobEnv(t, "1")        // CNT_NCPU=4 and CNT_MEM=16384, as the header exports them
+		jobEnv(t, "1")        // CNT_JOB_NCPU=4 and CNT_JOB_MEM=16384, as the header exports them
 		t.Setenv("NCPU", "2") // a value of the caller's own
 		got := envMap(resourceEnvSettings(specs))
-		if got["NCPU"] != "4" || got["CNT_NCPU"] != "4" || got["MEM"] != "16384" || got["MEM_GB"] != "16" {
+		if got["NCPU"] != "4" || got["MEM"] != "16384" || got["MEM_GB"] != "16" {
 			t.Errorf("got %v, want the job's 4 CPUs and 16384 MB over the caller's NCPU=2", got)
 		}
 	})
 
 	t.Run("a shell no job script started", func(t *testing.T) {
 		jobEnv(t, "1")
-		for _, k := range []string{"CNT_NCPU", "CNT_MEM"} {
+		for _, k := range []string{"CNT_JOB_NCPU", "CNT_JOB_MEM"} {
 			t.Setenv(k, "")
 			os.Unsetenv(k) // only the scheduler describes the job
 		}
@@ -834,10 +834,10 @@ func TestMemoryGuessWarning(t *testing.T) {
 		want bool
 	}{
 		{"no job", false, nil, nil, false},
-		{"a job a job script started", true, map[string]string{"CNT_JOB_ID": "1", "CNT_NCPU": "4", "CNT_MEM": "16384"}, nil, false},
+		{"a job a job script started", true, map[string]string{"CNT_JOB_ID": "1", "CNT_JOB_NCPU": "4", "CNT_JOB_MEM": "16384"}, nil, false},
 		{"a job whose scheduler reports memory", true, nil, &model.ResourceSpec{CpusPerRank: 4, MemPerNodeMB: 8192}, false},
 		{"a job whose scheduler reports no memory", true, nil, &model.ResourceSpec{CpusPerRank: 4}, true},
-		{"a job with more than one rank", true, map[string]string{"CNT_JOB_ID": "1", "CNT_NRANK": "4"}, &model.ResourceSpec{CpusPerRank: 4}, false},
+		{"a job with more than one rank", true, map[string]string{"CNT_JOB_ID": "1", "CNT_JOB_NRANK": "4"}, &model.ResourceSpec{CpusPerRank: 4}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			setPlace(t, tc.job, false)

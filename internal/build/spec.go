@@ -229,8 +229,7 @@ func buildResources(specs *model.ScriptSpecs) *model.ResourceSpec {
 }
 
 // buildEnv is the environment a script recipe runs with: the image from Spec,
-// the machine from Options. The resource variables are appended under their short
-// names and as CNT_ copies. Only an app gets an activate script.
+// the machine from Options. The resource variables are appended. Only an app gets an activate script.
 func buildEnv(spec Spec, opts Options) []string {
 	typ := spec.Image.Type
 	if typ == "" {

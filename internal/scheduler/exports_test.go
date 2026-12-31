@@ -1,8 +1,10 @@
 package scheduler
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -35,7 +37,7 @@ func TestScriptsExportResourceVars(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, want := range []string{"export NCPU=2\n", "export CNT_NCPU=2\n", "export NRANK=8\n"} {
+			for _, want := range []string{"export NCPU=2\n", "export CNT_JOB_NCPU=2\n", "export CNT_JOB_NRANK=8\n"} {
 				if !strings.Contains(string(body), want) {
 					t.Errorf("script missing %q\n%s", want, body)
 				}
@@ -61,7 +63,7 @@ func TestHTCondorScriptExportsResourceVars(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"export NCPU=3\n", "export CNT_NCPU=3\n", "export NNODE=1\n"} {
+	for _, want := range []string{"export NCPU=3\n", "export CNT_JOB_NCPU=3\n", "export CNT_JOB_NRANK=1\n"} {
 		if !strings.Contains(string(body), want) {
 			t.Errorf("wrapper missing %q\n%s", want, body)
 		}
@@ -76,7 +78,7 @@ func TestScriptsWithoutSpecExportNoResources(t *testing.T) {
 		t.Fatal(err)
 	}
 	body, _ := os.ReadFile(path)
-	if strings.Contains(string(body), "export CNT_NCPU") {
+	if strings.Contains(string(body), "export CNT_JOB_NCPU") {
 		t.Errorf("a script without a spec exports resource variables\n%s", body)
 	}
 }
@@ -148,7 +150,7 @@ func setExports(t *testing.T, rs *model.ResourceSpec) {
 	testenv.ClearJobEnvFor(t)
 	t.Setenv("PBS_JOBID", "1.srv")
 	t.Setenv("CNT_JOB_ID", "1.srv")
-	for _, kv := range jobscript.ResourceEnvVars(rs) {
+	for _, kv := range slices.Concat(jobscript.ResourceEnvVars(rs), jobscript.InternalEnvVars(rs)) {
 		k, v, _ := strings.Cut(kv, "=")
 		t.Setenv(k, v)
 	}
@@ -162,7 +164,7 @@ func TestResourcesFromExports(t *testing.T) {
 		}
 	})
 
-	// Only the CPUs and the memory of a rank are read. The rank variables are for display.
+	// Only the CPUs and the memory of a rank are read. The number of ranks is read apart.
 	t.Run("round trip", func(t *testing.T) {
 		setExports(t, schedulertest.HybridSpec())
 		res := resourcesFromExports()
@@ -177,7 +179,7 @@ func TestResourcesFromExports(t *testing.T) {
 		}
 	})
 
-	// The CNT_ copies are read. A user's own NCPU or MEM changes nothing.
+	// The internal copies are read. A user's own NCPU or MEM changes nothing.
 	t.Run("user variables do not shadow", func(t *testing.T) {
 		setExports(t, schedulertest.HybridSpec())
 		t.Setenv("NCPU", "64")
@@ -227,16 +229,16 @@ func TestCurrentJobResourcesWithoutJob(t *testing.T) {
 	}
 }
 
-// Ranks come only from the CNT_NRANK of this job's script. A job started without CondaTainer counts as one rank.
+// Ranks come only from the CNT_JOB_NRANK of this job's script. A job started without CondaTainer counts as one rank.
 func TestInMultiRankJob(t *testing.T) {
 	for name, tc := range map[string]struct {
 		env  map[string]string
 		want bool
 	}{
 		"no job":                      {nil, false},
-		"several ranks":               {map[string]string{"SLURM_JOB_ID": "1", "CNT_JOB_ID": "1", "CNT_NRANK": "4"}, true},
-		"one rank":                    {map[string]string{"SLURM_JOB_ID": "1", "CNT_JOB_ID": "1", "CNT_NRANK": "1"}, false},
-		"exports of another job":      {map[string]string{"SLURM_JOB_ID": "2", "CNT_JOB_ID": "1", "CNT_NRANK": "4"}, false},
+		"several ranks":               {map[string]string{"SLURM_JOB_ID": "1", "CNT_JOB_ID": "1", "CNT_JOB_NRANK": "4"}, true},
+		"one rank":                    {map[string]string{"SLURM_JOB_ID": "1", "CNT_JOB_ID": "1", "CNT_JOB_NRANK": "1"}, false},
+		"exports of another job":      {map[string]string{"SLURM_JOB_ID": "2", "CNT_JOB_ID": "1", "CNT_JOB_NRANK": "4"}, false},
 		"started without condatainer": {map[string]string{"SLURM_JOB_ID": "1", "SLURM_NTASKS": "4"}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -251,7 +253,7 @@ func TestInMultiRankJob(t *testing.T) {
 	}
 }
 
-// A script run in place gets its CPUs and memory, and no rank variable.
+// A script run in place gets its CPUs and memory, and none of the internal variables.
 func TestRunEnvVars(t *testing.T) {
 	testenv.ClearJobEnvFor(t)
 	rs := &model.ResourceSpec{Nodes: 2, Ranks: 8, RanksPerNode: 4, CpusPerRank: 2, MemPerNodeMB: 16384}
@@ -261,18 +263,10 @@ func TestRunEnvVars(t *testing.T) {
 		got[k] = v
 	}
 	want := map[string]string{
-		"NCPU": "2", "CNT_NCPU": "2", "MEM": "4096", "CNT_MEM": "4096", "MEM_GB": "4", "CNT_MEM_GB": "4",
-		"OMP_NUM_THREADS": "2",
+		"NCPU": "2", "MEM": "4096", "MEM_GB": "4", "OMP_NUM_THREADS": "2",
 	}
-	for k, v := range want {
-		if got[k] != v {
-			t.Errorf("%s = %q, want %q", k, got[k], v)
-		}
-	}
-	for _, k := range []string{"NRANK", "NNODE", "NRANK_PER_NODE", "CNT_NRANK", "CNT_NNODE", "CNT_NRANK_PER_NODE"} {
-		if v, ok := got[k]; ok {
-			t.Errorf("%s = %q is set; the rank variables belong to the job script header", k, v)
-		}
+	if !maps.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }
 
@@ -307,8 +301,8 @@ func TestMultiRankEnvVars(t *testing.T) {
 		env  map[string]string
 		want []string
 	}{
-		{"already set", map[string]string{"SLURM_JOB_ID": "1", "CNT_JOB_ID": "1", "OMP_NUM_THREADS": "8", "CNT_NCPU": "2"}, nil},
-		{"from the CondaTainer header", map[string]string{"SLURM_JOB_ID": "1", "CNT_JOB_ID": "1", "CNT_NCPU": "2"}, []string{"OMP_NUM_THREADS=2"}},
+		{"already set", map[string]string{"SLURM_JOB_ID": "1", "CNT_JOB_ID": "1", "OMP_NUM_THREADS": "8", "CNT_JOB_NCPU": "2"}, nil},
+		{"from the CondaTainer header", map[string]string{"SLURM_JOB_ID": "1", "CNT_JOB_ID": "1", "CNT_JOB_NCPU": "2"}, []string{"OMP_NUM_THREADS=2"}},
 		{"nothing known", nil, []string{"OMP_NUM_THREADS=1"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -353,7 +347,7 @@ func TestExportsTakeTheGpusFromTheJobsScheduler(t *testing.T) {
 	t.Setenv("_CONDOR_JOB_AD", path)
 	t.Setenv("CUDA_VISIBLE_DEVICES", "10000")
 	t.Setenv("CNT_JOB_ID", path)
-	t.Setenv("CNT_NCPU", "2")
+	t.Setenv("CNT_JOB_NCPU", "2")
 	if res := resourcesFromExports(); res == nil || res.Gpu != nil {
 		t.Errorf("resourcesFromExports = %+v", res)
 	}

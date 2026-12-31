@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -11,15 +12,8 @@ import (
 	"github.com/condatainer/condatainer/internal/scheduler/model"
 )
 
-// ExportPrefix names the copy of each resource variable that CondaTainer reads back.
-// A user's own NCPU or MEM cannot shadow it.
-const ExportPrefix = "CNT_"
-
-// ExportJobIDVar names the variable that records which job the exports describe.
-const ExportJobIDVar = ExportPrefix + "JOB_ID"
-
 // LoginNodeVar names the variable that records the login node a job was submitted from.
-const LoginNodeVar = ExportPrefix + "LOGIN_NODE"
+const LoginNodeVar = "CNT_LOGIN_NODE"
 
 // LoginNode returns the login node a job is tied to, or "" when none is known.
 //   - A recorded value that is a plain host name wins, so a chain of jobs keeps the first login node.
@@ -46,82 +40,51 @@ func writeLoginNodeExport(w io.Writer) {
 	}
 }
 
-// resourceVar is one normalized resource variable.
-type resourceVar struct{ name, value string }
-
-// ResourceEnvVars returns the KEY=VALUE resource variables derived from rs.
-//   - Scripts read the short names. CurrentJobResources reads the CNT_ copies.
-//   - Always set: NNODE, NRANK and NCPU (the CPUs of one rank), each as CNT_<name> too.
+// ResourceEnvVars returns the size of one rank of rs as KEY=VALUE variables, which scripts and recipes read.
+//   - NCPU is always set. MEM (MB) and MEM_GB are set when memory is specified.
 //   - OMP_NUM_THREADS is not one of them. Only a run sets it, when it is unset (RunEnvVars).
-//   - NRANK_PER_NODE only when RanksPerNode is known.
-//   - MEM (MB per rank) and MEM_GB when memory is specified.
-//   - Parsing rounds RanksPerNode up when Nodes and Ranks do not divide evenly. The script then enforces the layout memory assumed.
+//   - A program takes its rank and the number of ranks from the variables of mpiexec.
 func ResourceEnvVars(rs *model.ResourceSpec) []string {
-	nodes := 1
-	cpusPerTask := 1
-	var ranksPerNode int // 0 = unknown / free-distribution
-	var directNtasks int // rs.Ranks when explicitly set
-
-	if rs != nil {
-		if rs.Nodes > 0 {
-			nodes = rs.Nodes
-		}
-		if rs.RanksPerNode > 0 {
-			ranksPerNode = rs.RanksPerNode
-		}
-		if rs.CpusPerRank > 0 {
-			cpusPerTask = rs.CpusPerRank
-		}
-		directNtasks = rs.Ranks
-	}
-
-	// Total rank count: prefer the directly set Ranks; fall back to topology derivation.
-	ranks := directNtasks
-	if ranks <= 0 {
-		t := ranksPerNode
-		if t <= 0 {
-			t = 1
-		}
-		ranks = nodes * t
-	}
-
-	vars := []resourceVar{
-		{"NNODE", strconv.Itoa(nodes)},
-		{"NRANK", strconv.Itoa(ranks)},
-		{"NCPU", strconv.Itoa(cpusPerTask)},
-	}
-	if ranksPerNode > 0 {
-		vars = append(vars, resourceVar{"NRANK_PER_NODE", strconv.Itoa(ranksPerNode)})
-	}
-	if rs != nil {
-		if memPerRankMB := rs.GetMemPerRankMB(); memPerRankMB > 0 {
-			vars = append(vars,
-				resourceVar{"MEM", strconv.FormatInt(memPerRankMB, 10)},
-				resourceVar{"MEM_GB", strconv.FormatInt(memPerRankMB/1024, 10)})
-		}
-	}
-
-	env := make([]string, 0, 2*len(vars)+1)
-	for _, v := range vars {
-		env = append(env, v.name+"="+v.value, ExportPrefix+v.name+"="+v.value)
+	cpus, mem := rankSize(rs)
+	env := []string{"NCPU=" + strconv.Itoa(cpus)}
+	if mem > 0 {
+		env = append(env, "MEM="+strconv.FormatInt(mem, 10), "MEM_GB="+strconv.FormatInt(mem/1024, 10))
 	}
 	return env
 }
 
-// writeResourceExports writes the resource variables of rs as export lines.
+// InternalEnvVars returns the ranks of rs and the size of one as the variables CondaTainer reads back in the job. Only a job script sets them.
+func InternalEnvVars(rs *model.ResourceSpec) []string {
+	ranks := 1
+	if rs != nil {
+		ranks = rs.GetRanks()
+	}
+	cpus, mem := rankSize(rs)
+	env := []string{jobenv.InternalRanks + "=" + strconv.Itoa(ranks), jobenv.InternalCpus + "=" + strconv.Itoa(cpus)}
+	if mem > 0 {
+		env = append(env, jobenv.InternalMem+"="+strconv.FormatInt(mem, 10))
+	}
+	return env
+}
+
+// rankSize is the CPUs of one rank, at least 1, and its memory in MB, 0 when none is specified. rs can be nil.
+func rankSize(rs *model.ResourceSpec) (cpus int, memMB int64) {
+	if rs == nil {
+		return 1, 0
+	}
+	return max(rs.CpusPerRank, 1), rs.GetMemPerRankMB()
+}
+
+// writeResourceExports writes the resource variables of rs, and the internal ones, as export lines.
 //   - Every scheduler's job script calls it, so a job shows the same variables whichever scheduler runs it.
 //   - One unset line comes first, so a variable the job inherited from its submitter and rs leaves out does not survive.
 //   - jobVar is the scheduler's variable that is set in every job. Its value is recorded beside them.
 func writeResourceExports(w io.Writer, rs *model.ResourceSpec, jobVar string) {
-	names := make([]string, 0, 2*len(jobenv.Resources))
-	for _, name := range jobenv.Resources {
-		names = append(names, name, ExportPrefix+name)
-	}
-	fmt.Fprintf(w, "unset %s\n", strings.Join(names, " "))
-	for _, kv := range ResourceEnvVars(rs) {
+	fmt.Fprintf(w, "unset %s\n", strings.Join(slices.Concat(jobenv.Resources, jobenv.Internal), " "))
+	for _, kv := range slices.Concat(ResourceEnvVars(rs), InternalEnvVars(rs)) {
 		fmt.Fprintf(w, "export %s\n", kv)
 	}
-	fmt.Fprintf(w, "export %s=\"$%s\"\n\n", ExportJobIDVar, jobVar)
+	fmt.Fprintf(w, "export %s=\"$%s\"\n\n", jobenv.InternalID, jobVar)
 }
 
 // writeGivenMem writes lines that set MEM and MEM_GB from what the job was given, where that can differ from what rs says.
@@ -133,7 +96,7 @@ func writeGivenMem(w io.Writer, rs *model.ResourceSpec, memVar, nodeRanks string
 	if !rs.SharesNodeMem() {
 		nodeRanks = ""
 	}
-	export := fmt.Sprintf("export MEM_GB=$((MEM / 1024)) %[1]sMEM=$MEM %[1]sMEM_GB=$((MEM / 1024))", ExportPrefix)
+	export := "export MEM_GB=$((MEM / 1024)) " + jobenv.InternalMem + "=$MEM"
 	perRank := func(mem string) string {
 		switch {
 		case rs.CpuShareMB() > 0:

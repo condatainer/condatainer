@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -133,14 +134,13 @@ func TestShapeOverlayOfAJob(t *testing.T) {
 func TestShapeEnvIsPerRank(t *testing.T) {
 	eachShape(t, func(t *testing.T, s shape, m memory, rs model.ResourceSpec) {
 		env := map[string]string{}
-		for _, kv := range jobscript.ResourceEnvVars(&rs) {
+		for _, kv := range slices.Concat(jobscript.ResourceEnvVars(&rs), jobscript.InternalEnvVars(&rs)) {
 			k, v, _ := strings.Cut(kv, "=")
 			env[k] = v
 		}
 		want := map[string]string{
-			"NRANK": strconv.Itoa(s.ranks),
-			"NNODE": strconv.Itoa(s.nodes),
-			"NCPU":  strconv.Itoa(rs.CpusPerRank),
+			"CNT_JOB_NRANK": strconv.Itoa(s.ranks),
+			"NCPU":          strconv.Itoa(rs.CpusPerRank),
 		}
 		if perRank := m.perRank(rs); perRank > 0 {
 			want["MEM"] = strconv.FormatInt(perRank, 10)

@@ -19,7 +19,7 @@
   - Full nodes take the rounded-up count and one node takes the rest, when that fills the nodes exactly.
   - Otherwise the remainder nodes take one rank more than the others, as SLURM's block layout does.
   - A node left with no rank is dropped.
-- A select count is chunks, and a chunk is taken from one vnode. The writer sets no `place=scatter`, so `NNODE` is the chunk count, which a host shared by two chunks makes too high.
+- A select count is chunks, and a chunk is taken from one vnode. The writer sets no `place=scatter`, so the node count is the chunk count, which a host shared by two chunks makes too high.
 - One log for both streams is `-o` with `-j oe`, never `-o` and `-e` on one path, since PBS copies one stream over the other.
 - PBS Pro has no working directory directive, so the job script changes into it. `#PBS -d` is TORQUE's, and `qsub` rejects it.
 - A select with several `+` chunks is accepted only when it is consistent. Otherwise it is rejected: no spec is built, and `run` refuses to submit the script.

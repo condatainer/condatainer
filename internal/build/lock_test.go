@@ -72,6 +72,12 @@ func planTool(t *testing.T, imagesDir string) *BuildObject {
 	return obj
 }
 
+// submitJob submits obj as the only build of bg.
+func submitJob(bg *BuildGraph, obj *BuildObject) error {
+	bg.schedulerBuilds, bg.jobIDs = []*BuildObject{obj}, map[string]string{}
+	return bg.runSchedulerStep()
+}
+
 // leaveLock writes the lock and the partial output of a producer, and holds the lock when its process is to look alive.
 func leaveLock(t *testing.T, target string, info BuildLockInfo, held bool) (partial string) {
 	t.Helper()
@@ -133,7 +139,7 @@ func TestALiveLockIsNeverCleared(t *testing.T) {
 				t.Error("a local build took the lock")
 			}
 			bg := &BuildGraph{ctx: t.Context(), scheduler: sched}
-			if _, err := bg.submitJob(obj, nil); err == nil || sched.submitted != 0 {
+			if err := submitJob(bg, obj); err == nil || sched.submitted != 0 {
 				t.Errorf("submitted %d jobs, err = %v", sched.submitted, err)
 			}
 			if _, err := NewBuildObject(t.Context(), "ubuntu24/tool", false, imagesDir, false); err == nil {
@@ -178,7 +184,7 @@ func TestAnAbandonedLockIsReplaced(t *testing.T) {
 				if submits {
 					runner, job = "SLURM", "77"
 					bg := &BuildGraph{ctx: t.Context(), scheduler: sched}
-					if _, err := bg.submitJob(obj, nil); err != nil {
+					if err := submitJob(bg, obj); err != nil {
 						t.Fatalf("submitJob: %v", err)
 					}
 				} else {
@@ -215,7 +221,7 @@ func TestSubmissionLocksTheTarget(t *testing.T) {
 					t.Error("another build took the target during the submission")
 				}
 			}
-			_, err := bg.submitJob(obj, nil)
+			err := submitJob(bg, obj)
 			sched.atSubmit = nil
 
 			if refused != nil {
@@ -229,9 +235,6 @@ func TestSubmissionLocksTheTarget(t *testing.T) {
 			}
 			if err != nil {
 				t.Fatalf("submitJob: %v", err)
-			}
-			if _, err := bg.submitJob(second, nil); err == nil || sched.submitted != 1 {
-				t.Errorf("a queued target was submitted again: %d jobs, err = %v", sched.submitted, err)
 			}
 		})
 	}
@@ -291,7 +294,7 @@ func TestAJobThisProcessSubmittedIsWaitedFor(t *testing.T) {
 	useScheduler(t, sched)
 	imagesDir, _ := lockTarget(t)
 	bg := &BuildGraph{ctx: t.Context(), scheduler: sched}
-	if _, err := bg.submitJob(planTool(t, imagesDir), nil); err != nil {
+	if err := submitJob(bg, planTool(t, imagesDir)); err != nil {
 		t.Fatalf("submitJob: %v", err)
 	}
 

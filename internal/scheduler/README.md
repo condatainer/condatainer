@@ -268,8 +268,13 @@ Both sides.
 - A site's submit plugin that strips the environment is out of reach.
 - A job's command names the binary by its full path, so the job runs the version that wrote its script.
 
-## Dependencies
+## Dependencies and graphs
 
+- A dependency names a job that exists, by its ID. A graph is a group of jobs known before any of them is submitted.
+  - A graph is internal. No command takes one, so `run` submits one job, and `--afterok` stays a dependency.
+- `create` and `project restore` hand over a graph, so neither knows how a scheduler links its jobs.
+- Each ID is reported as soon as its job is taken, since a target's lock must name the job before the next one is submitted.
+- A job script is written right before its own submission. Its path comes from the overlay's name, so another run that builds the same name elsewhere writes the same file.
 - `Submit` refuses a dependency the scheduler cannot express instead of dropping or downgrading it.
 - `run` checks before it builds or submits anything, so a refusal leaves nothing half-submitted.
 

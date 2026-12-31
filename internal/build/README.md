@@ -250,6 +250,8 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - A build goes to the scheduler when its recipe asks for resources, or when its kind is one `build.always_submit` lists. The list takes `data`, `app`, `os` or `all`, and is empty by default.
   - A build is decided by its own kind. A build with a dependency that is a job is a job too, queued behind it, because every foreground build runs before any job is submitted.
   - A dependency that is not a job is built in the foreground first. A pulled build is never a job.
+- Every build of a graph takes its lock before the first job is submitted, so one held by another run leaves nothing queued.
+  - A refused submission ends the graph. The jobs before it stay, since each is a complete build of its own.
 - A recipe asks for them with `#NCPU:`, `#MEM:`, `#TIME:` and `#GPU:`, or with scheduler directives. One source is read, as for a run script.
 - A build ignores the container headers, which mean nothing to it, and writes its own logs.
 - A build job's partition and account come from `build.partition` and `build.account`, then `scheduler.partition` and `scheduler.account`, then the scheduler's own default. A recipe's own are ignored, so one recipe runs on any cluster. Restore jobs follow the same order.

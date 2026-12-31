@@ -38,7 +38,6 @@ type JobSpec struct {
 	Command        string       // One simple command, which a here-document may follow. With HandlesStop it may be any shell text
 	HandlesStop    bool         // Command traps a stop itself, so the script adds no trap
 	Specs          *ScriptSpecs // Job specifications
-	DepJobIDs      []string     // Job IDs this job depends on (always afterok, used by build chain)
 	Metadata       []HeaderRow  // Extra rows of the log header, in the order printed
 	OverrideOutput bool         // If true, always set Stdout/Stderr from Name (ignores script directives)
 	Array          *ArraySpec   // Non-nil → emit array job directives

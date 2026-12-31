@@ -25,6 +25,7 @@ import (
 	"github.com/condatainer/condatainer/internal/registry"
 	"github.com/condatainer/condatainer/internal/runtime/usage"
 	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
+	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/store"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -239,6 +240,26 @@ func run(ctx context.Context, root string, l *lock.Lock, opts Options) (*Report,
 	stopped := map[string]string{}
 	var skipped int
 
+	// Jobs are submitted as one graph, before the next step that does work here, so none waits for a build in the foreground.
+	defer queue.release()
+	submitGraph := func() {
+		queue.submitGraph(ctx, func(step Step, submitted *Submitted, err error) {
+			switch {
+			case errors.Is(err, model.ErrParentNotSubmitted):
+				cause := blockedBy(step, stopped, func(string) bool { return false })
+				report.Blocked = append(report.Blocked, Blocked{
+					Artifact: step.Artifact, Name: step.Name, Cause: cause, Destination: step.Destination})
+				stopped[step.Artifact] = cause
+			case err != nil:
+				report.Failures = append(report.Failures, Failure{Artifact: step.Artifact, Name: step.Name,
+					Destination: step.Destination, Reason: fmt.Sprintf("cannot submit: %v", err)})
+				stopped[step.Artifact] = step.Artifact
+			default:
+				report.Submitted = append(report.Submitted, *submitted)
+			}
+		})
+	}
+
 	for _, step := range plan.Steps {
 		if err := ctx.Err(); err != nil {
 			return report, err
@@ -254,8 +275,11 @@ func run(ctx context.Context, root string, l *lock.Lock, opts Options) (*Report,
 		if queue.deferred[key] {
 			continue
 		}
+		if !queue.submit[key] && step.Action != ActionAdopt {
+			submitGraph()
+		}
 		if cause := blockedBy(step, stopped, func(artifact string) bool {
-			return available[artifact] != "" || queue.ids[artifact] != ""
+			return available[artifact] != "" || queue.inJob(artifact)
 		}); cause != "" {
 			report.Blocked = append(report.Blocked, Blocked{
 				Artifact: step.Artifact, Name: step.Name, Cause: cause, Destination: step.Destination})
@@ -274,7 +298,7 @@ func run(ctx context.Context, root string, l *lock.Lock, opts Options) (*Report,
 				stopped[step.Artifact] = step.Artifact
 				continue
 			}
-			submitted, result, failure := queue.submitStep(ctx, root, entry, step, queue.waitFor(step), opts)
+			submitted, result, failure := queue.prepare(root, entry, step, opts)
 			switch {
 			case failure != nil:
 				failure.Destination = step.Destination
@@ -282,7 +306,7 @@ func run(ctx context.Context, root string, l *lock.Lock, opts Options) (*Report,
 				stopped[step.Artifact] = step.Artifact
 			case submitted != nil:
 				report.Submitted = append(report.Submitted, *submitted)
-			default:
+			case result != nil:
 				// Installed between planning and submission: adopted, not queued.
 				report.Results = append(report.Results, *result)
 				provide(step, result)
@@ -309,6 +333,7 @@ func run(ctx context.Context, root string, l *lock.Lock, opts Options) (*Report,
 		report.Results = append(report.Results, *result)
 		provide(step, result)
 	}
+	submitGraph()
 	switch {
 	case ctx.Err() != nil:
 		// Interrupted in the last step: no summary of what is incomplete.

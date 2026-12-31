@@ -1845,16 +1845,9 @@ func submitRunJob(ctx context.Context, sched model.Client, originScriptPath, con
 		specs.Control.JobName = nameWithoutExt
 	}
 
-	// Collect all dep IDs for JobSpec metadata (DepJobIDs is afterok-only build chain field)
-	var allDepIDs []string
-	for _, dep := range deps {
-		allDepIDs = append(allDepIDs, dep.JobIDs...)
-	}
-
 	jobSpec := &model.JobSpec{
 		Command:    runCommand,
 		Specs:      specs,
-		DepJobIDs:  allDepIDs,
 		Array:      arraySpec,
 		UniqueName: true,
 	}

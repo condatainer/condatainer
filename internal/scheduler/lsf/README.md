@@ -19,6 +19,14 @@
 - An `esub` of the site prints its warnings to stderr. Measured on 10.1.0.15.
 - `bsub` prints no ID with `BSUB_QUIET=Y` in the environment, so it runs without that variable. Measured on 10.1.0.15.
 
+## Ranks
+
+- A `span` option other than `hosts` and `ptile`, such as `block=2`, leaves the script unparsed. The ranks per host it asks for have no field, and a dropped one would change the job.
+- `mpiexec` has to read the hosts from LSF. Measured on 10.1.0.15 with four hosts and MPI in a container:
+  - MPICH 4.1 of Rocky Linux does. The ranks of every host were the ones in `LSB_MCPU_HOSTS`, with a node count and without.
+  - Open MPI 4.1 of Rocky Linux is built without LSF. It starts every rank on the first host and exits 0.
+    - `-machinefile "$LSB_DJOB_HOSTFILE" --mca plm_rsh_agent blaunch` places its ranks right. The file exists only in the job, so a wrapper named `mpiexec` has to add it.
+
 ## Memory
 
 - `LSB_MCPU_HOSTS` lists the ranks of each host, such as `n1 8 n2 4`. A rank with `affinity[core(2)]` counts once. Measured on 10.1 with four hosts.

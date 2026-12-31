@@ -84,6 +84,7 @@ func lsfWord(flag, name string) string {
 type lsfSpanInfo struct {
 	singleNode bool   // span[hosts=1]
 	ptile      int    // span[ptile=M], 0 = not set
+	other      string // a span option with no field here, such as "block=2", or ""
 	cores      int    // affinity[core(T)], 0 = not set
 	memMB      int64  // rusage[mem=X] in MB, 0 = not set
 	memPer     string // what X is for: "host", "task", "job", or "" when the script does not say
@@ -154,6 +155,9 @@ func parseLsfResources(directives []string, h model.Host) (*model.ResourceSpec, 
 			resStr, _ := directive.Value(flag, "-R")
 			resStr = strings.Trim(resStr, "\"'")
 			parseErr = parseLsfRequirement(resStr, rs, &span)
+			if parseErr == nil && span.other != "" {
+				parseErr = fmt.Errorf("span[%s] is not supported", span.other)
+			}
 			switch rest := lsfOtherRequirements(resStr); rest {
 			case "":
 			case resStr:
@@ -279,7 +283,7 @@ func lsfGpuOptions(gpu *model.GpuSpec) string {
 
 // parseLsfRequirement parses LSF -R resource requirement strings into a ResourceSpec and accumulates span/affinity info in span.
 //   - Supports: rusage[mem=N], rusage[ngpus_physical=N], span[hosts=1], span[ptile=M], affinity[core(T)].
-//   - Returns an error if a known key has an invalid value.
+//   - Returns an error if a known key has an invalid value. Another span option is kept in span.other, since a listing reads the rest.
 func parseLsfRequirement(resStr string, rs *model.ResourceSpec, span *lsfSpanInfo) error {
 	// Look for span[...] block
 	spanIdx := strings.Index(resStr, "span[")
@@ -292,12 +296,8 @@ func parseLsfRequirement(resStr string, rs *model.ResourceSpec, span *lsfSpanInf
 				return r == ':' || r == ','
 			})
 			for _, pair := range pairs {
-				kv := strings.SplitN(pair, "=", 2)
-				if len(kv) != 2 {
-					continue
-				}
-				key := strings.TrimSpace(kv[0])
-				value := strings.TrimSpace(kv[1])
+				key, value, _ := strings.Cut(pair, "=")
+				key, value = strings.TrimSpace(key), strings.TrimSpace(value)
 				switch key {
 				case "hosts":
 					n, err := strconv.Atoi(value)
@@ -315,6 +315,8 @@ func parseLsfRequirement(resStr string, rs *model.ResourceSpec, span *lsfSpanInf
 						return fmt.Errorf("invalid span[ptile=] value %q: %w", value, err)
 					}
 					span.ptile = n
+				default:
+					span.other = strings.TrimSpace(pair)
 				}
 			}
 		}

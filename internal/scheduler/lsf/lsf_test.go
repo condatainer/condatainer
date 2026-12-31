@@ -886,6 +886,16 @@ func TestLsfSpanHostsParsing(t *testing.T) {
 			wantCpusPerRank: 1,    // pure MPI: one thread per task
 		},
 		{
+			name:         "span block=2: ranks in groups, which the spec cannot hold",
+			lines:        []string{"#!/bin/bash", "#BSUB -n 8", `#BSUB -R "span[block=2] rusage[mem=4096]"`},
+			wantUnparsed: true,
+		},
+		{
+			name:         "span stripe: an option without a value",
+			lines:        []string{"#!/bin/bash", "#BSUB -n 8", `#BSUB -R "span[stripe]"`},
+			wantUnparsed: true,
+		},
+		{
 			name: "no span directive: free-distribution MPI",
 			lines: []string{
 				"#!/bin/bash",

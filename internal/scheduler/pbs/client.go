@@ -177,6 +177,7 @@ func (p *pbsClient) Submit(ctx context.Context, scriptPath string, deps []model.
 	if !ok {
 		return model.JobID{}, model.JobIDUnknown(output)
 	}
+	command.ShowSiteText(ctx, output, pbsJobIDRe)
 	return jobID, nil
 }
 

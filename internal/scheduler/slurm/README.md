@@ -21,6 +21,8 @@
 
 ## Submit
 
+- A site warns or refuses with `cli_filter.lua`, whose text comes as it is, or with `job_submit.lua`, whose lines start with `sbatch: `.
+  Measured on 20.11 and 24.11.
 - `sbatch` prints only `123` or `123;cluster` for a script with `--parsable`, so a line of that form is the ID too.
   - A site can print lines of its own, so it counts only when there is one such line.
   - Measured on 20.11, 21.08, 22.05, 23.11 and 24.11. `SBATCH_PARSABLE` and `SBATCH_QUIET` in the shell do nothing.

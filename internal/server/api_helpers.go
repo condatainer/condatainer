@@ -712,7 +712,8 @@ func (s *srv) handleHelperStart(w http.ResponseWriter, r *http.Request, name str
 		return
 	}
 
-	id, err := helper.ExecutePlan(s.ctx, plan)
+	// What the site prints at the submit goes to the browser too.
+	id, err := helper.ExecutePlan(logging.WithWriter(s.ctx, flushW), plan)
 	if err != nil {
 		fmt.Fprintf(w, "ERROR: %v\n", err)
 		flush()

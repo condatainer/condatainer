@@ -122,6 +122,9 @@ func parseLsfJobID(text string) (model.JobID, bool) {
 	return model.JobID{Job: m[1]}, true
 }
 
+// lsfUsualRe matches the line that bsub prints for every job.
+var lsfUsualRe = regexp.MustCompile(`^Job <\d+> is submitted to .*queue <[^>]*>\.$`)
+
 func (l *lsfClient) Submit(ctx context.Context, scriptPath string, deps []model.Dependency) (model.JobID, error) {
 	if err := Kind.CheckDependencies(deps); err != nil {
 		return model.JobID{}, err
@@ -140,6 +143,7 @@ func (l *lsfClient) Submit(ctx context.Context, scriptPath string, deps []model.
 	if len(matches) < 2 {
 		return model.JobID{}, model.JobIDUnknown(output)
 	}
+	command.ShowSiteText(ctx, output, lsfUsualRe)
 
 	return model.JobID{Job: matches[1]}, nil
 }

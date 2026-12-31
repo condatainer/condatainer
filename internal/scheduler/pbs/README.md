@@ -132,7 +132,7 @@
 
 What the code assumes and no run has shown. Check each on the real scheduler, then move the result to its section.
 
-- Where `qsub` prints a site's note for a job it accepts. A server hook cannot print one, so it needs a site with a wrapper or a `qsub` plugin.
+- Where `qsub` prints a site's note for a job it accepts. A `queuejob` hook that prints makes `qsub` fail on 18.1.4 and 23.06.06, so it needs a site with a wrapper or a `qsub` plugin.
 - The first PBS version that takes `-J 1-5%2`.
 - `Hold_Types` `o` and `s` read as an operator and a system hold.
 - `Resource_List.ngpus` is shown as the GPUs of a job. No job with real GPUs was run.

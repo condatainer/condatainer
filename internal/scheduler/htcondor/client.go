@@ -77,6 +77,9 @@ func parseHTCondorJobID(text string) (model.JobID, bool) {
 	return model.JobID{Job: m[1]}, true
 }
 
+// htcondorUsualRe matches the lines that condor_submit prints for every job. The last one is of newer releases.
+var htcondorUsualRe = regexp.MustCompile(`^(Submitting job\(s\)\.*|\d+ job\(s\) submitted to cluster \d+\.|To monitor your job\(s\), run: condor_watch_q .*)$`)
+
 // Submit submits an HTCondor job. Any dependency is refused, since its kind lists none.
 func (h *htcondorClient) Submit(ctx context.Context, scriptPath string, deps []model.Dependency) (model.JobID, error) {
 	if err := Kind.CheckDependencies(deps); err != nil {
@@ -95,6 +98,7 @@ func (h *htcondorClient) Submit(ctx context.Context, scriptPath string, deps []m
 	if len(matches) < 2 {
 		return model.JobID{}, model.JobIDUnknown(output)
 	}
+	command.ShowSiteText(ctx, output, htcondorUsualRe)
 
 	return model.JobID{Job: matches[1]}, nil
 }

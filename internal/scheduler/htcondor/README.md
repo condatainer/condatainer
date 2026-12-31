@@ -8,6 +8,7 @@
 - A job asks for the memory of its one rank, whether the spec gave it per node or per CPU.
 - `request_memory` is written with a unit, `300MB`. A site refuses a bare number with `SUBMIT_REQUEST_MISSING_UNITS = error`.
   - 24.0 and 26.0 have that rule, and 9.0, 10.0 and 23.0 ignore it. All five take `300MB`.
+- A site warns with `SUBMIT_REQUIREMENT_x_IS_WARNING`, and `condor_submit` prints it to stderr. Measured on 9.0 to 26.0.
 - A memory is rounded up to a MB, as HTCondor does: `0.3GB` is 308. Measured on 9.0, 24.0 and 26.0.
 - Every line of a user's submit file reaches the job, but those that describe the user's own executable.
   - Sites give meaning to names of their own, such as `+JobFlavour`, so no list of keys can be complete.

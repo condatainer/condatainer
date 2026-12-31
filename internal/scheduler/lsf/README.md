@@ -16,6 +16,7 @@
 
 ## Submit
 
+- An `esub` of the site prints its warnings to stderr. Measured on 10.1.0.15.
 - `bsub` prints no ID with `BSUB_QUIET=Y` in the environment, so it runs without that variable. Measured on 10.1.0.15.
 
 ## Memory

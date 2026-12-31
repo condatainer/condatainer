@@ -129,13 +129,18 @@ func (s *slurmClient) Submit(ctx context.Context, scriptPath string, deps []mode
 
 	// Parse job ID from output
 	if m := s.jobIDRe.FindStringSubmatch(string(output)); m != nil {
+		command.ShowSiteText(ctx, output, slurmUsualRe)
 		return model.JobID{Job: m[1]}, nil
 	}
 	if m := slurmParsableRe.FindAllStringSubmatch(string(output), -1); len(m) == 1 {
+		command.ShowSiteText(ctx, output, slurmParsableRe)
 		return model.JobID{Job: m[0][1]}, nil
 	}
 	return model.JobID{}, model.JobIDUnknown(output)
 }
+
+// slurmUsualRe matches the line that sbatch prints for every job.
+var slurmUsualRe = regexp.MustCompile(`^Submitted batch job \d+( on cluster \S+)?$`)
 
 // slurmParsableRe matches the line that sbatch prints for a script with --parsable, the ID and maybe the cluster: "123;name".
 var slurmParsableRe = regexp.MustCompile(`(?m)^(\d+)(?:;\S+)?[ \t\r]*$`)

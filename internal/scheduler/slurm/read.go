@@ -117,6 +117,11 @@ func parseSlurmControl(directives []string) (model.RuntimeConfig, []string, erro
 	return rc, unconsumed, nil
 }
 
+// slurmGpuGres reports whether a --gres value asks for a GPU.
+func slurmGpuGres(value string) bool {
+	return slices.ContainsFunc(strings.Split(value, ","), func(e string) bool { return e == "gpu" || strings.HasPrefix(e, "gpu:") })
+}
+
 // parseSlurmResources consumes the compute resource directives and returns the ResourceSpec with the unused directives.
 //   - It returns nil on a blacklisted flag or an unresolvable interdependency.
 //   - A memory of zero, which is all of the node's, and no time limit have no field in the spec. They pass through as written.
@@ -189,9 +194,8 @@ func parseSlurmResources(directives []string) (*model.ResourceSpec, []string, er
 		case directive.Matches(flag, "--gres"):
 			v, _ := directive.Value(flag, "--gres")
 			entries := strings.Split(v, ",")
-			hasGpu := slices.ContainsFunc(entries, func(e string) bool { return e == "gpu" || strings.HasPrefix(e, "gpu:") })
 			switch {
-			case !hasGpu:
+			case !slurmGpuGres(v):
 				consumed = false
 			case len(entries) > 1:
 				return nil, directives, errors.New("--gres mixes a GPU with other resources")

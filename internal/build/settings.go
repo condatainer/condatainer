@@ -125,6 +125,19 @@ func SetJobTarget(specs *model.ScriptSpecs) {
 	specs.Control.Account = JobAccount()
 }
 
+// ApplyShellSettings lays what the submit command reads from the shell over a build job, but its name and log, which are the build's own.
+func ApplyShellSettings(k *model.Kind, specs *model.ScriptSpecs) error {
+	shell, err := scheduler.ShellSettings(k, specs)
+	if err != nil {
+		return err
+	}
+	shell.ApplyTarget(&specs.Control)
+	if specs.Spec != nil {
+		shell.ApplyResources(specs.Spec)
+	}
+	return nil
+}
+
 // jobNamePrefix starts every build job's name, apart from a helper's "cnt-h-".
 const jobNamePrefix = "cnt-b-"
 

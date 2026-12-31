@@ -487,6 +487,9 @@ func (j *jobs) writeScript(root string, entry *lock.Entry, step Step, opts Optio
 		specs.ProxyVia = jobscript.LoginNode()
 	}
 	build.SetJobTarget(specs)
+	if err := build.ApplyShellSettings(j.sched.Kind(), specs); err != nil {
+		return "", "", err
+	}
 
 	// A destination is part of the name, so the logs of two of them can be told apart.
 	jobName := entry.Manifest.Name

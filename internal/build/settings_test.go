@@ -2,7 +2,9 @@ package build
 
 import (
 	"testing"
+	"time"
 
+	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/settings"
 )
@@ -53,5 +55,26 @@ func TestSetJobName(t *testing.T) {
 		if s.Control.JobName != tc.want {
 			t.Errorf("own %q, %s: got %q, want %q", tc.own, tc.nameVersion, s.Control.JobName, tc.want)
 		}
+	}
+}
+
+func TestABuildJobTakesTheShellsRequestButKeepsItsNameAndLog(t *testing.T) {
+	for name, value := range map[string]string{
+		"SBATCH_PARTITION": "big", "SBATCH_TIMELIMIT": "30", "SBATCH_JOB_NAME": "other", "SBATCH_OUTPUT": "other.log",
+	} {
+		t.Setenv(name, value)
+	}
+	specs := &model.ScriptSpecs{
+		Spec:    &model.ResourceSpec{Time: time.Hour, MemPerNodeMB: 100},
+		Control: model.RuntimeConfig{JobName: "cnt-b-x", Stdout: "x.log", Partition: "main", Account: "lab"},
+	}
+	if err := ApplyShellSettings(scheduler.KindOf(model.SchedulerSLURM), specs); err != nil {
+		t.Fatal(err)
+	}
+	if c := specs.Control; c.JobName != "cnt-b-x" || c.Stdout != "x.log" || c.Partition != "big" || c.Account != "lab" {
+		t.Errorf("control = %+v", c)
+	}
+	if specs.Spec.Time != 30*time.Minute || specs.Spec.MemPerNodeMB != 100 {
+		t.Errorf("spec = %+v", specs.Spec)
 	}
 }

@@ -211,3 +211,12 @@ func WriteJobScript(k *model.Kind, job *model.JobSpec, dir string) (string, erro
 func WriteNewJobScript(k *model.Kind, job *model.JobSpec, dir string) (string, error) {
 	return jobscript.WriteNew(k, hostFor(k), job, dir, time.Now())
 }
+
+// ShellSettings reads the job settings that the submit command of k takes from the shell, for a job that asks for script.
+// They are empty for no scheduler, and for one whose variables are not read.
+func ShellSettings(k *model.Kind, script *model.ScriptSpecs) (model.ShellSettings, error) {
+	if k == nil || k.ShellSettings == nil {
+		return model.ShellSettings{}, nil
+	}
+	return k.ShellSettings(script)
+}

@@ -113,14 +113,17 @@ func FormatGpuSpec(spec *model.ResourceSpec) string {
 // ResolveHelperSpec returns the effective ResourceSpec of a helper, its resource headers over the scheduler defaults.
 //   - Used for display and prompts. A value not set is left zero.
 func ResolveHelperSpec(h helperscript.Header) *model.ResourceSpec {
-	return resolveSpec(h.Resources, nil)
+	return resolveSpec(h.Resources, model.ShellSettings{}, nil)
 }
 
-// resolveSpec merges resources with priority: scheduler defaults < the helper's resource headers < overrides.
-func resolveSpec(resources jobrequest.Resources, overrides *model.ResourceSpec) *model.ResourceSpec {
+// resolveSpec merges resources with priority: scheduler defaults < the helper's resource headers < the shell's settings < overrides.
+// A run always has a walltime, so a shell without a time limit leaves the one below it.
+func resolveSpec(resources jobrequest.Resources, shell model.ShellSettings, overrides *model.ResourceSpec) *model.ResourceSpec {
 	base := model.DefaultSpec()
 	r := scheduler.PlainResources(resources)
 	base.Override(&model.ResourceSpec{CpusPerRank: r.CpusPerRank, MemPerRankMB: r.MemPerRankMB, Time: r.Time, Gpu: r.Gpu})
+	shell.NoTimeLimit = false
+	shell.ApplyResources(&base)
 	base.Override(overrides)
 	return &base
 }
@@ -590,10 +593,16 @@ func makeStateDir(id string) bool {
 // buildHelperScriptSpecs constructs a ScriptSpecs for use with WriteJobScript.
 // Stdout and Stderr are /dev/null because the command body uses `exec >>` to
 // redirect output to the per-ID state dir; the scheduler-level log is unused.
-// account/partition fall back to scheduler.Account()/.Partition when empty —
+// account/partition fall back to the shell's, then to scheduler.Account()/.Partition when empty —
 // there is no script-header tier for either (unlike cpu/mem/time/gpu), since a script
 // author has no way to know a user's cluster account.
-func buildHelperScriptSpecs(name, cwd, account, partition string, excludeNodes []string, spec *model.ResourceSpec) *model.ScriptSpecs {
+func buildHelperScriptSpecs(name, cwd, account, partition string, shell model.ShellSettings, excludeNodes []string, spec *model.ResourceSpec) *model.ScriptSpecs {
+	if account == "" {
+		account = shell.Account
+	}
+	if partition == "" {
+		partition = shell.Partition
+	}
 	if account == "" {
 		account = scheduler.Account()
 	}
@@ -682,11 +691,15 @@ func generateWrapper(id, name, cwd, scriptPath, stateDir, account, partition str
 		return shPath, nil
 	}
 
+	shell, err := scheduler.ShellSettings(sched.Kind(), &model.ScriptSpecs{Spec: spec})
+	if err != nil {
+		return "", err
+	}
 	jobSpec := &model.JobSpec{
 		Name:        "cnt-h-" + name,
 		Command:     body,
 		HandlesStop: true,
-		Specs:       buildHelperScriptSpecs(name, cwd, account, partition, excludeNodes, spec),
+		Specs:       buildHelperScriptSpecs(name, cwd, account, partition, shell, excludeNodes, spec),
 		KeepScript:  true,
 	}
 

@@ -105,7 +105,7 @@ func slurmExportArg(scriptPath string) string {
 }
 
 func buildSlurmSubmitArgs(deps []model.Dependency, scriptPath string) []string {
-	args := []string{scriptPath}
+	args := append(slurmShellArgs(scriptPath), scriptPath)
 	if export := slurmExportArg(scriptPath); export != "" {
 		args = append([]string{export}, args...)
 	}
@@ -122,7 +122,7 @@ func (s *slurmClient) Submit(ctx context.Context, scriptPath string, deps []mode
 	args := buildSlurmSubmitArgs(deps, scriptPath)
 
 	// Execute sbatch
-	output, err := command.Run(ctx, "SLURM", "submit", s.sbatchBin, args...)
+	output, err := command.RunEnv(ctx, command.EnvWithout(slurmReadGpus()...), "SLURM", "submit", s.sbatchBin, args...)
 	if err != nil {
 		return model.JobID{}, model.NewSubmissionError("SLURM", filepath.Base(scriptPath), string(output), err)
 	}

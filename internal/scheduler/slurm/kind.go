@@ -25,8 +25,9 @@ var Kind = &model.Kind{
 	MultiRank:   true,
 	StopSignals: []string{"TERM", "INT"},
 
-	Read:   parseSlurm,
-	Prefix: "#SBATCH",
+	Read:          parseSlurm,
+	ShellSettings: slurmShellSettings,
+	Prefix:        "#SBATCH",
 	ControlFlags: map[string][]string{
 		"#NAME":      {"--job-name", "-J"},
 		"#OUTPUT":    {"--output", "-o"},
@@ -46,7 +47,7 @@ var emitMem = settings.Bool("scheduler.slurm.emit_mem",
 	settings.Default(true), settings.Order(10),
 	settings.Help("Write --mem or --mem-per-cpu in generated Slurm scripts. Turn off where memory is not a scheduled resource."))
 
-// slurmMemVar is the variable with the memory of a job that asked for rs, which SBATCH_MEM_PER_NODE or SBATCH_MEM_PER_CPU of the submitting shell can change.
+// slurmMemVar is the variable with the memory of a job that asked for rs.
 //   - It has the form of the request. A job submitted in another job can also have the other one, with the memory of the outer job.
 //   - A script written without its memory has none that is sure to be its own.
 func slurmMemVar(rs *model.ResourceSpec) string {

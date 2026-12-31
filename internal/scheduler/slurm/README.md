@@ -27,13 +27,26 @@
   - A site can print lines of its own, so it counts only when there is one such line.
   - Measured on 20.11, 21.08, 22.05, 23.11 and 24.11. `SBATCH_PARSABLE` and `SBATCH_QUIET` in the shell do nothing.
 
+## The shell's `SBATCH_` variables
+
+- `sbatch` takes the command line over an `SBATCH_` variable, and that over a `#SBATCH` line. The header of a job follows that order: our flags, the variables, the script.
+  - Variables for the time, memory, GPUs, partition, account, name and log paths are read. The others are left to `sbatch`.
+  - A build keeps its own name and log, and so does a helper, since their logs are read by path. A helper also keeps its time when the shell lifts the limit.
+- The header's value is repeated on the command line of `sbatch` for each variable that is set, so a job always gets its header.
+  - The variables stay in the environment, since the job inherits it and may submit jobs itself.
+- `sbatch` runs without `SBATCH_GPUS_PER_NODE`, `SBATCH_GPUS` and a GPU in `SBATCH_GRES`. The job does not inherit them.
+  - `SBATCH_GPUS=2` beside `--gpus-per-node=1` asks for both. On 24.11 that is two nodes.
+  - `--gres=none` does not clear a `SBATCH_GRES`.
+- `SBATCH_MEM_PER_CPU` does not change a script with `--mem`, nor `SBATCH_MEM_PER_NODE` one with `--mem-per-cpu`.
+- `SBATCH_OUTPUT` and `SBATCH_ERROR` are not read by `sbatch` 20.11. They are read here on every release.
+- Measured on 20.11 and 24.11.
+
 ## Job variables
 
 - `SLURM_CPUS_PER_TASK` is per rank.
 - Memory is read per CPU before per node. A job with `--mem-per-cpu` can also carry a `SLURM_MEM_PER_NODE` that is not CPUs times per-CPU memory.
-- `MEM` in a job is what Slurm gave it, since `SBATCH_MEM_PER_NODE` in the user's shell wins over the script's `--mem`.
+- `MEM` in a job is what Slurm gave it, which a variable or the site can make differ from the request.
   - Only the variable of the form the script asks with is read. In a job submitted from another job, the other one can be the outer job's.
-  - `SBATCH_MEM_PER_CPU` does not change a script with `--mem`, nor `SBATCH_MEM_PER_NODE` one with `--mem-per-cpu`.
   - With `scheduler.slurm.emit_mem` off the script asks for no memory, so no variable is sure to be this job's, and `MEM` is the script's.
   - `SBATCH_MEM_PER_NODE=0` gives the whole node. 24.11 then sets no variable, and `MEM` is the script's.
   - Measured on 20.11 and 24.11.

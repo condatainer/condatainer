@@ -335,5 +335,5 @@ func CheckHelperPackages(pkgs []helperscript.Package, envImg string) error {
 // ResolveResources merges a helper's resource headers with config defaults and explicit overrides.
 //   - Pass a non-nil overrides to apply user-supplied resource values on top.
 func ResolveResources(h helperscript.Header, overrides *model.ResourceSpec) *model.ResourceSpec {
-	return resolveSpec(h.Resources, overrides)
+	return resolveSpec(h.Resources, model.ShellSettings{}, overrides)
 }

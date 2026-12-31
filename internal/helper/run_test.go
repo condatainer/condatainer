@@ -22,6 +22,7 @@ import (
 	"github.com/condatainer/condatainer/internal/project/projecttest"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/scheduler"
+	"github.com/condatainer/condatainer/internal/scheduler/jobrequest"
 	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/settings/settingstest"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -669,5 +670,21 @@ func TestJobScriptTmpDirIsUnderAPrivateLevel(t *testing.T) {
 	}
 	if info, err := os.Stat(filepath.Dir(want)); err != nil || info.Mode().Perm() != 0o700 {
 		t.Errorf("cnt-alice mode = %v, %v, want 0700", info, err)
+	}
+}
+
+func TestShellSettingsAreBetweenTheHelperAndTheFlags(t *testing.T) {
+	shell := model.ShellSettings{Partition: "big", Account: "shell", JobName: "other", Resources: model.ResourceSpec{Time: time.Hour, MemPerNodeMB: 2048}}
+	spec := resolveSpec(jobrequest.Resources{}, shell, &model.ResourceSpec{Time: 2 * time.Hour})
+	if spec.Time != 2*time.Hour || spec.MemPerNodeMB != 2048 {
+		t.Errorf("spec = %+v, want the flag's time and the shell's memory", spec)
+	}
+	c := buildHelperScriptSpecs("demo", "/w", "mine", "", shell, nil, spec).Control
+	if c.Account != "mine" || c.Partition != "big" || c.JobName != "cnt-h-demo" {
+		t.Errorf("control = %+v", c)
+	}
+	base := resolveSpec(jobrequest.Resources{}, model.ShellSettings{}, nil).Time
+	if got := resolveSpec(jobrequest.Resources{}, model.ShellSettings{NoTimeLimit: true}, nil).Time; got != base {
+		t.Errorf("time = %v with no limit in the shell, want the helper's %v", got, base)
 	}
 }

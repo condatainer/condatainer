@@ -29,12 +29,13 @@ type Kind struct {
 	StopSignals       []string // the signals that ask a job to stop, as trap names them
 	ReadScriptAtStart bool     // each run of a job reads the script file, so a job that may run again needs it
 
-	Read         func(path string, lines []string, h Host) (*ScriptSpecs, error) // reads the directives of a script
-	ReadExt      string                                                          // the only file extension Read reads, "" for every script
-	Prefix       string                                                          // starts its directives, "" when a script holds none
-	ControlFlags map[string][]string                                             // the directive flags that set each job control header
-	Dependencies []string                                                        // the Dependency types it can express
-	Script       ScriptParts                                                     // what its job scripts add to the shared text
+	Read          func(path string, lines []string, h Host) (*ScriptSpecs, error) // reads the directives of a script
+	ShellSettings func(script *ScriptSpecs) (ShellSettings, error)                // reads what the submit command takes from the shell for a job that asks for script, nil for a scheduler where it is not read
+	ReadExt       string                                                          // the only file extension Read reads, "" for every script
+	Prefix        string                                                          // starts its directives, "" when a script holds none
+	ControlFlags  map[string][]string                                             // the directive flags that set each job control header
+	Dependencies  []string                                                        // the Dependency types it can express
+	Script        ScriptParts                                                     // what its job scripts add to the shared text
 }
 
 // Host is what a reader or a writer of directives knows of the scheduler here.

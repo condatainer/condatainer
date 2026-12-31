@@ -352,6 +352,19 @@ func runScript(cmd *cobra.Command, args []string) error {
 		scriptSpecs = submitDefaultSpecs(scriptSpecs)
 	}
 
+	// The shell's own settings win over the script, and the flags below over both.
+	if willSubmitRun(scriptSpecs) {
+		shell, err := scheduler.ShellSettings(scheduler.ActiveScheduler().Kind(), scriptSpecs)
+		if err != nil {
+			ExitWithError("%v", err)
+		}
+		shell.ApplyTarget(&scriptSpecs.Control)
+		shell.ApplyNameAndLog(&scriptSpecs.Control)
+		if scriptSpecs.Spec != nil {
+			shell.ApplyResources(scriptSpecs.Spec)
+		}
+	}
+
 	// CLI -o/-e/-n override script directives (highest priority)
 	if scriptSpecs != nil {
 		if runName != "" {

@@ -577,6 +577,9 @@ func (bg *BuildGraph) writeJobScript(job *buildJob) (string, error) {
 
 	SetJobName(specs, obj.NameVersion())
 	SetJobTarget(specs)
+	if err := ApplyShellSettings(bg.scheduler.Kind(), specs); err != nil {
+		return "", err
+	}
 
 	// Create job specification
 	jobSpec := &model.JobSpec{

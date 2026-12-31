@@ -18,6 +18,7 @@ import (
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
+	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -205,8 +206,15 @@ func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
 		return nil, fmt.Errorf("helper %s: %w", opts.ScriptName, err)
 	}
 	plan := &RunPlan{Options: opts, Header: h}
-	plan.Spec = resolveSpec(h.Resources, opts.Resources)
 	plan.Scheduler, _ = detectScheduler(opts.NoSubmit)
+	var shell model.ShellSettings
+	if plan.Scheduler != nil {
+		script := &model.ScriptSpecs{Spec: resolveSpec(h.Resources, shell, nil)}
+		if shell, err = scheduler.ShellSettings(plan.Scheduler.Kind(), script); err != nil {
+			return plan, err
+		}
+	}
+	plan.Spec = resolveSpec(h.Resources, shell, opts.Resources)
 
 	urlMode, err := resolveURLMode(opts.ScriptName, h.URLMode)
 	if err != nil {

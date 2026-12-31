@@ -1060,30 +1060,6 @@ func TestHTCondorJobIDs(t *testing.T) {
 	schedulertest.CheckJobIDs(t, Kind, "160", "160.2", "160.10", "", "abc", "160.", "160_2", "160.1.2")
 }
 
-func TestHTCondorJobState(t *testing.T) {
-	for out, want := range map[string]model.JobState{
-		"":              model.JobNotFound,
-		"1\n":           model.JobPending,
-		"5 1\n":         model.JobHeld,
-		"5 6\n":         model.JobFailed, // its script could not be run
-		"2 undefined\n": model.JobRunning,
-		"6\n":           model.JobRunning,
-		"7\n":           model.JobSuspended,
-		"5\n1\n":        model.JobPending,
-		"3\n":           model.JobCancelled,
-		"4\n":           model.JobSuccess,
-		"4\n1\n":        model.JobPending,
-		"1\n2\n4\n":     model.JobRunning,
-		"3\n4\n":        model.JobCancelled,
-		"\n4\n\n":       model.JobSuccess,
-		"9\n":           model.JobUnknown,
-	} {
-		if got := htcondorJobState(out); got != want {
-			t.Errorf("htcondorJobState(%q) = %v, want %v", out, got, want)
-		}
-	}
-}
-
 func TestHTCondorPoolIsOneDefaultPartition(t *testing.T) {
 	pool := parseHTCondorPool("24 31877 1 gpuhost\n24 31000 undefined cpuhost1\n24 31500 undefined cpuhost2\n")
 	if pool.machines != 3 || pool.maxCpus != 24 || pool.maxMemMB != 31877 {

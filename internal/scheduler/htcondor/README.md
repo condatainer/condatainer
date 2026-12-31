@@ -31,14 +31,29 @@
 
 ## Jobs and cancel
 
-- Measured on HTCondor 26.0.3:
-  - `condor_q -af JobStatus` exits 0 and prints nothing for a job that has left the queue, and for an ID that never existed.
+- Jobs are read as JSON with the attributes named, since a whole ad holds the job's environment. Measured on HTCondor 26.0.3:
+  - `condor_q` exits 0 and prints nothing for a job that has left the queue, and for an ID that never existed.
   - With the schedd stopped or not answering it exits 1, so no output with exit 0 is a job that is gone.
-  - Between two tasks of an array with a limit it still prints a line, since the next task is in the queue before the last one leaves.
-  - `condor_rm` exits 1 for a job that is gone, `Couldn't find/remove all jobs in cluster`, and with the schedd stopped, `Can't find address for schedd`. Only the text tells them apart.
-  - A job held with `HoldReasonCode` 6 is one whose script could not be run. It would stay in the queue and keep its build lock, so it reads as failed.
-  - `condor_status` exits 1 with its own message when the collector is stopped.
-  - `JobStatus` 5 is a held job. A job suspended with `condor_suspend` still shows 2, running, so it reads as running.
+  - An ended job is in neither the queue nor the history for about a second. So an ID that neither has is looked up in the history again after 2 seconds.
+  - `MemoryUsage` is an expression in the JSON, so the memory is `ResidentSetSize`.
+  - `RemoteWallClockTime` is 0 while the job runs.
+- The state of a job is asked of `condor_q` alone. `condor_history` can read its whole file for one ID, and the state is asked for again and again.
+  - So an ended job is `notfound` to a lock or a helper, and `jobs <id>` says how it ended.
+- With `max_materialize` a task that is not made yet is in no answer. `JobMaterializeNextProcId` and `TotalSubmitProcs` give the ones that are left, and they are shown as pending.
+  - Whole clusters are asked for, since the queue knows such a task only from the others.
+  - `condor_rm` does not find it. Only cancelling the array stops it.
+- `condor_q` prints a single job as `196.0`, so that form is taken for job `196`.
+- `condor_rm` with several clusters exits 0 and prints one line, even when one of them is gone. For a task that is gone it exits 1 and names it.
+  - So the clusters share one call and each task has its own.
+  - It exits 1 for one cluster that is gone, `Couldn't find/remove all jobs in cluster`, and with the schedd stopped, `Can't find address for schedd`. Only the text tells them apart.
+- `JobStatus` 5 is a held job. A job suspended with `condor_suspend` still shows 2, running, so it reads as running.
+- A hold that no job leaves by itself reads as failed. The job would stay in the queue and keep its build lock.
+  - `HoldReasonCode` 6 is a script that could not be run, 34 the memory, and 46 and 47 a time limit.
+  - Such a job is still listed, since only a cancel removes it. Its note is `HoldReason`.
+- `RemoveReason` tells a `condor_rm` from `periodic_remove`, and both have `JobStatus` 3.
+  - One `periodic_remove` ends a job for its time and for its memory. `LastHoldReasonCode` 34 says memory, and a run of at least `MaxRuntime` says time.
+    Measured with the hold code set by `condor_qedit`, not by a job that used too much.
+- `condor_status` exits 1 with its own message when the collector is stopped.
 
 ## Job variables
 
@@ -50,3 +65,5 @@
 What the code assumes and no run has shown. Check each on the real scheduler, then move the result to its section.
 
 - `JobStatus` 7 reads as suspended.
+- `GPUsProvisioned` is shown as the GPUs of a job. No job with real GPUs was run.
+- A site with several submit hosts. The queue and the history are those of one of them.

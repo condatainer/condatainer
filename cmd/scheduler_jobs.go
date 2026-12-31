@@ -32,7 +32,8 @@ var schedulerJobsCmd = &cobra.Command{
 	Long: `List your waiting and running jobs, or look up jobs by ID.
 
 Give IDs or search terms, not both:
-- An ID is a job (245068) or one task of a job array (245068_4).
+- An ID is a job or one task of a job array, as your scheduler prints it.
+- Quote an ID that has brackets, such as '4023[4]'.
 - IDs also find jobs that ended. One ID shows that job in full.
 - Search terms match the names of your waiting and running jobs.
 
@@ -235,6 +236,7 @@ func runSchedulerJobs(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return jobsFailure(cmd, sched, err)
 	}
+	ids = model.ResolveIDs(ids, jobs)
 	if !schedulerJobsTasks {
 		jobs = foldArrays(jobs, ids, len(ids) > 0)
 	}

@@ -35,7 +35,8 @@ var schedulerCancelCmd = &cobra.Command{
 	Long: `Cancel your waiting and running jobs, by ID or by search term.
 
 Give IDs or search terms, not both:
-- An ID is a job (245068) or one task of a job array (245068_4).
+- An ID is a job or one task of a job array, as your scheduler prints it.
+- Quote an ID that has brackets, such as '4023[4]'.
 - The ID of a job array cancels all of its tasks.
 - Search terms match the job name. You see the jobs and are asked first.
 
@@ -72,6 +73,7 @@ func runSchedulerCancel(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return cancelFailure(cmd, sched, err)
 	}
+	ids = model.ResolveIDs(ids, listed)
 	picks, send := pickToCancel(listed, ids, terms)
 	if len(picks) == 0 {
 		return cancelFailure(cmd, sched, errors.New(noJobs(terms)))

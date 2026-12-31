@@ -1,0 +1,206 @@
+{
+ "timestamp": 1798681337,
+ "pbs_version": "19.0.0",
+ "pbs_server": "pbs",
+ "Jobs": {
+  "6.pbs": {
+   "Job_Name": "ok",
+   "Job_Owner": "pbsuser@pbs",
+   "resources_used": {
+    "cpupercent": 0,
+    "cput": "00:00:00",
+    "mem": "6164kb",
+    "ncpus": 2,
+    "vmem": "36672kb",
+    "walltime": "00:00:01"
+   },
+   "job_state": "F",
+   "queue": "workq",
+   "ctime": "Thu Dec 31 01:42:09 2026",
+   "Error_Path": "pbs:/home/pbsuser/s6/ok.e6",
+   "exec_host": "pbs/4+pbs/5",
+   "exec_vnode": "(pbs:ncpus=1:mem=51200kb)+(pbs:ncpus=1:mem=51200kb)",
+   "Hold_Types": "n",
+   "mtime": "Thu Dec 31 01:42:11 2026",
+   "Output_Path": "pbs:/home/pbsuser/s6/ok.o6",
+   "Resource_List": {
+    "mem": "100mb",
+    "ncpus": 2,
+    "nodect": 2,
+    "place": "free",
+    "select": "2:ncpus=1:mem=50mb"
+   },
+   "stime": "Thu Dec 31 01:42:10 2026",
+   "substate": 92,
+   "comment": "Job run at Thu Dec 31 at 01:42 on (pbs:ncpus=1:mem=51200kb)+(pbs:ncpus=1:mem=51200kb) and finished",
+   "Exit_status": 0
+  },
+  "7.pbs": {
+   "Job_Name": "bad",
+   "Job_Owner": "pbsuser@pbs",
+   "resources_used": {
+    "cpupercent": 0,
+    "cput": "00:00:00",
+    "mem": "4456kb",
+    "ncpus": 1,
+    "vmem": "23408kb",
+    "walltime": "00:00:00"
+   },
+   "job_state": "F",
+   "queue": "workq",
+   "ctime": "Thu Dec 31 01:42:09 2026",
+   "Error_Path": "pbs:/home/pbsuser/s6/bad.e7",
+   "exec_host": "pbs/6",
+   "exec_vnode": "(pbs:ncpus=1)",
+   "Hold_Types": "n",
+   "mtime": "Thu Dec 31 01:42:10 2026",
+   "Output_Path": "pbs:/home/pbsuser/s6/bad.o7",
+   "Resource_List": {
+    "ncpus": 1,
+    "nodect": 1,
+    "place": "pack",
+    "select": "1:ncpus=1"
+   },
+   "stime": "Thu Dec 31 01:42:10 2026",
+   "substate": 93,
+   "comment": "Job run at Thu Dec 31 at 01:42 on (pbs:ncpus=1) and failed",
+   "Exit_status": 3
+  },
+  "8.pbs": {
+   "Job_Name": "run",
+   "Job_Owner": "pbsuser@pbs",
+   "resources_used": {
+    "cpupercent": 0,
+    "cput": "00:00:00",
+    "mem": "2728kb",
+    "ncpus": 2,
+    "vmem": "11704kb",
+    "walltime": "00:00:00"
+   },
+   "job_state": "R",
+   "queue": "workq",
+   "ctime": "Thu Dec 31 01:42:09 2026",
+   "Error_Path": "pbs:/home/pbsuser/s6/run.e8",
+   "exec_host": "pbs/7*2",
+   "exec_vnode": "(pbs:ncpus=2)",
+   "Hold_Types": "n",
+   "mtime": "Thu Dec 31 01:42:10 2026",
+   "Output_Path": "pbs:/home/pbsuser/s6/run.o8",
+   "Resource_List": {
+    "mpiprocs": 2,
+    "ncpus": 2,
+    "nodect": 1,
+    "place": "free",
+    "select": "1:ncpus=2:mpiprocs=2",
+    "walltime": "00:05:00"
+   },
+   "stime": "Thu Dec 31 01:42:10 2026",
+   "substate": 42,
+   "comment": "Job run at Thu Dec 31 at 01:42 on (pbs:ncpus=2)"
+  },
+  "9.pbs": {
+   "Job_Name": "held",
+   "Job_Owner": "pbsuser@pbs",
+   "job_state": "H",
+   "queue": "workq",
+   "ctime": "Thu Dec 31 01:42:09 2026",
+   "Error_Path": "pbs:/home/pbsuser/s6/held.e9",
+   "Hold_Types": "u",
+   "mtime": "Thu Dec 31 01:42:09 2026",
+   "Output_Path": "pbs:/home/pbsuser/s6/held.o9",
+   "Resource_List": {
+    "ncpus": 1,
+    "nodect": 1,
+    "place": "pack",
+    "select": "1:ncpus=1"
+   },
+   "substate": 20
+  },
+  "10[].pbs": {
+   "Job_Name": "arr",
+   "Job_Owner": "pbsuser@pbs",
+   "job_state": "F",
+   "queue": "workq",
+   "ctime": "Thu Dec 31 01:42:09 2026",
+   "Error_Path": "pbs:/home/pbsuser/s6/arr.e10.^array_index^",
+   "Hold_Types": "n",
+   "mtime": "Thu Dec 31 01:42:10 2026",
+   "Output_Path": "pbs:/home/pbsuser/s6/arr.o10.^array_index^",
+   "Resource_List": {
+    "ncpus": 1,
+    "nodect": 1,
+    "place": "pack",
+    "select": "1:ncpus=1"
+   },
+   "stime": "Thu Dec 31 01:42:10 2026",
+   "substate": 93,
+   "comment": "Job Array Began at Thu Dec 31 at 01:42 and failed",
+   "Exit_status": 1,
+   "array": "True"
+  },
+  "10[1].pbs": {
+   "Job_Name": "arr",
+   "Job_Owner": "pbsuser@pbs",
+   "resources_used": {
+    "cpupercent": 0,
+    "cput": "00:00:00",
+    "mem": "2672kb",
+    "ncpus": 1,
+    "vmem": "11704kb",
+    "walltime": "00:00:00"
+   },
+   "job_state": "F",
+   "queue": "workq",
+   "ctime": "Thu Dec 31 01:42:09 2026",
+   "Error_Path": "pbs:/home/pbsuser/s6/arr.e10.^array_index^",
+   "exec_host": "pbs/8",
+   "exec_vnode": "(pbs:ncpus=1)",
+   "mtime": "Thu Dec 31 01:42:10 2026",
+   "Output_Path": "pbs:/home/pbsuser/s6/arr.o10.^array_index^",
+   "Resource_List": {
+    "ncpus": 1,
+    "nodect": 1,
+    "place": "pack",
+    "select": "1:ncpus=1"
+   },
+   "stime": "Thu Dec 31 01:42:10 2026",
+   "substate": 92,
+   "comment": "Job run at Thu Dec 31 at 01:42 on (pbs:ncpus=1) and finished",
+   "Exit_status": 0,
+   "array_id": "10[].pbs",
+   "array_index": 1
+  },
+  "10[2].pbs": {
+   "Job_Name": "arr",
+   "Job_Owner": "pbsuser@pbs",
+   "resources_used": {
+    "cpupercent": 0,
+    "cput": "00:00:00",
+    "mem": "2536kb",
+    "ncpus": 1,
+    "vmem": "11704kb",
+    "walltime": "00:00:00"
+   },
+   "job_state": "F",
+   "queue": "workq",
+   "ctime": "Thu Dec 31 01:42:09 2026",
+   "Error_Path": "pbs:/home/pbsuser/s6/arr.e10.^array_index^",
+   "exec_host": "pbs/9",
+   "exec_vnode": "(pbs:ncpus=1)",
+   "mtime": "Thu Dec 31 01:42:10 2026",
+   "Output_Path": "pbs:/home/pbsuser/s6/arr.o10.^array_index^",
+   "Resource_List": {
+    "ncpus": 1,
+    "nodect": 1,
+    "place": "pack",
+    "select": "1:ncpus=1"
+   },
+   "stime": "Thu Dec 31 01:42:10 2026",
+   "substate": 93,
+   "comment": "Job run at Thu Dec 31 at 01:42 on (pbs:ncpus=1) and failed",
+   "Exit_status": 1,
+   "array_id": "10[].pbs",
+   "array_index": 2
+  }
+ }
+}

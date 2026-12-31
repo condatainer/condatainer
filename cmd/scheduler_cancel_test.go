@@ -274,3 +274,12 @@ func TestCancelJSONByIDCancelsWithoutYes(t *testing.T) {
 		t.Errorf("out = %s", out)
 	}
 }
+
+// A job is cancelled by either form of its ID, and once when both are given.
+func TestCancelByTheOtherFormOfAnID(t *testing.T) {
+	f := &fakeJobScheduler{jobs: []model.JobInfo{{ID: model.JobID{Job: "21"}, Alias: model.JobID{Job: "21", Task: "21_0"}, State: model.JobRunning}}}
+	out, err := runCancel(t, f, &cancelSetup{}, "21_0", "21")
+	if err != nil || len(f.cancelled) != 1 || strings.Join(f.cancelled[0], " ") != "21" || !strings.Contains(out, "Cancelled: 21\n") {
+		t.Errorf("cancelled %v, %v\n%s", f.cancelled, err, out)
+	}
+}

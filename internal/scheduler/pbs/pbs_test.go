@@ -1492,25 +1492,6 @@ func TestPbsJobIDs(t *testing.T) {
 	}
 }
 
-func TestPbsJobState(t *testing.T) {
-	pbs := func(state, extra string) string {
-		return "Job Id: 12.srv\n    Job_Name = a\n    job_state = " + state + "\n" + extra
-	}
-	for out, want := range map[string]model.JobState{
-		pbs("Q", ""): model.JobPending, pbs("H", ""): model.JobPending, pbs("R", ""): model.JobRunning, pbs("E", ""): model.JobRunning,
-		pbs("B", ""): model.JobRunning, pbs("S", ""): model.JobSuspended,
-		pbs("H", "    substate = 20\n"): model.JobHeld, pbs("H", "    substate = 22\n"): model.JobPending, pbs("Q", "    substate = 20\n"): model.JobHeld,
-		pbs("F", "    Exit_status = 0\n"): model.JobSuccess, pbs("F", "    Exit_status = 271\n"): model.JobFailed, pbs("F", ""): model.JobCancelled,
-		pbs("F", "    substate = 93\n    Exit_status = 271\n"): model.JobFailed, pbs("F", "    substate = 91\n    Exit_status = 271\n"): model.JobCancelled,
-		pbs("X", "    substate = 92\n    Exit_status = 0\n"): model.JobSuccess, pbs("X", "    substate = 93\n    Exit_status = 1\n"): model.JobFailed,
-		pbs("?", ""): model.JobUnknown, "": model.JobUnknown,
-	} {
-		if got := pbsJobState(out); got != want {
-			t.Errorf("pbsJobState(%q) = %v, want %v", out, got, want)
-		}
-	}
-}
-
 func TestPbsToolFailureIsNoAnswer(t *testing.T) {
 	schedulertest.CheckNoAnswer(t, Kind, "qstat", "qdel")
 }

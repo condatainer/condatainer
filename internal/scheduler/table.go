@@ -425,8 +425,13 @@ func jobReason(j model.JobInfo) string {
 	}
 	switch j.State {
 	case model.JobFailed:
-		if j.Failure == model.FailureNonzeroExit && j.ExitCode != nil {
+		switch {
+		case j.Failure == model.FailureNonzeroExit && j.ExitCode != nil:
 			return "exit " + strconv.Itoa(*j.ExitCode)
+		case j.Failure == model.FailureNonzeroExit && j.ExitSignal != nil:
+			return "signal " + strconv.Itoa(*j.ExitSignal)
+		case j.Failure == "":
+			return j.Reason
 		}
 		return j.Failure
 	case model.JobPending:

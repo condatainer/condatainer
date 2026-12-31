@@ -78,3 +78,11 @@ func TestCommandEnvRestoresRealHome(t *testing.T) {
 		t.Errorf("HOME entries = %v, want exactly HOME=/home/u", homes)
 	}
 }
+
+// A tool can print a line on stderr between two parts of its document.
+func TestRunSplitKeepsTheDocumentWhole(t *testing.T) {
+	out, said, err := RunSplit(context.Background(), nil, "TEST", "read", "sh", "-c", `printf '{"a":'; echo 'no such job' >&2; printf '1}'; exit 3`)
+	if string(out) != `{"a":1}` || string(said) != "no such job\n" || !Exited(err) {
+		t.Errorf("stdout %q, stderr %q, %v", out, said, err)
+	}
+}

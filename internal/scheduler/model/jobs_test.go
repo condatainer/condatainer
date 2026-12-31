@@ -1,6 +1,7 @@
 package model
 
 import (
+	"reflect"
 	"slices"
 	"strconv"
 	"testing"
@@ -155,5 +156,22 @@ func TestJobStateSaysWaitingStartedOrGone(t *testing.T) {
 		if got := [3]bool{state.Waiting(), state.Started(), state.Gone()}; got != want || state.Active() != (want[0] || want[1]) {
 			t.Errorf("%q: waiting, started, gone = %v, want %v; active = %v", state, got, want, state.Active())
 		}
+	}
+}
+
+// A job is found by either form of its ID, and is named by the scheduler's.
+func TestResolveIDs(t *testing.T) {
+	jobs := []JobInfo{
+		{ID: JobID{Job: "5.srv"}, Alias: JobID{Job: "5"}},
+		{ID: JobID{Job: "7[].srv", Task: "7[2].srv"}, Alias: JobID{Job: "7[]", Task: "7[2]"}},
+	}
+	in := []JobID{{Job: "5"}, {Job: "7[]"}, {Job: "7[]", Task: "7[2]"}, {Job: "5.srv"}, {Job: "9"}}
+	want := []JobID{{Job: "5.srv"}, {Job: "7[].srv"}, {Job: "7[].srv", Task: "7[2].srv"}, {Job: "5.srv"}, {Job: "9"}}
+	if got := ResolveIDs(in, jobs); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	gone := func(JobID) JobState { return JobNotFound }
+	if got := AnswerIDs(in, jobs, gone); len(got) != 3 || got[0].ID != want[0] || got[1].ID != want[2] || got[2].State != JobNotFound {
+		t.Errorf("each job once, then the ID nobody has: %+v", got)
 	}
 }

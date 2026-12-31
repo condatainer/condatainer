@@ -334,6 +334,8 @@ func TestJobNote(t *testing.T) {
 		{"met dependency leaves the reason", model.JobInfo{State: model.JobPending, Reason: "Priority", DependsOn: []model.JobDependency{{Type: "afterok", JobID: "5", Satisfied: true}}}, "Priority"},
 		{"array with only running tasks", model.JobInfo{State: model.JobRunning, Tasks: &model.ArrayTasks{Running: []model.JobID{{Job: "1", Task: "1_1"}}}}, "1 running"},
 		{"failed with an exit code", model.JobInfo{State: model.JobFailed, Failure: model.FailureNonzeroExit, ExitCode: intp(3)}, "exit 3"},
+		{"ended by a signal", model.JobInfo{State: model.JobFailed, Failure: model.FailureNonzeroExit, ExitSignal: intp(11)}, "signal 11"},
+		{"failed, and only the scheduler's words say why", model.JobInfo{State: model.JobFailed, Reason: "no such file"}, "no such file"},
 		{"failed by the scheduler", model.JobInfo{State: model.JobFailed, Failure: model.FailureOutOfMemory}, "out_of_memory"},
 		{"cancelled child of a failed parent", model.JobInfo{State: model.JobCancelled, DependsOn: []model.JobDependency{{Type: "afterok", JobID: "5", Failed: true}}}, "dep failed 5"},
 		{"success", model.JobInfo{State: model.JobSuccess, Reason: "None"}, ""},

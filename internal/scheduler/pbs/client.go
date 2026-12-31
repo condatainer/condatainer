@@ -4,11 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -241,11 +239,11 @@ func (p *pbsClient) ClusterInfo(ctx context.Context) (*model.ClusterInfo, error)
 
 // readPbsJSON runs a PBS query with JSON output and decodes it.
 func readPbsJSON(ctx context.Context, into any, what, bin, args string) error {
-	output, err := command.Run(ctx, "PBS", what, bin, args, "-F", "json")
+	output, said, err := command.RunSplit(ctx, command.Env(), "PBS", what, bin, args, "-F", "json")
 	if err != nil {
-		return model.NewClusterError("PBS", what, command.WithOutput(err, output))
+		return model.NewClusterError("PBS", what, command.WithOutput(err, append(said, output...)))
 	}
-	// The output holds what the tool printed on stderr too, which comes before or after the document.
+	// A site's wrapper may print a line before the document.
 	start := max(bytes.IndexByte(output, '{'), 0)
 	if err := json.NewDecoder(bytes.NewReader(output[start:])).Decode(into); err != nil {
 		return model.NewClusterError("PBS", what, fmt.Errorf("unreadable output: %w", err))
@@ -456,88 +454,4 @@ func pbsLimits(queues map[string]pbsQueue, nodes map[string]pbsNode, server pbsS
 		limits = append(limits, l)
 	}
 	return limits
-}
-
-// The low byte of a PBS server error is the exit status of qstat.
-const (
-	pbsExitUnknownJob  = 153 // PBSE_UNKJOBID: the server has no record of the job
-	pbsExitFinishedJob = 35  // PBSE_HISTJOBID: the job has ended, and only qstat -x shows it
-)
-
-// States asks qstat for the state of each job.
-//   - A job the server does not know is JobNotFound.
-//   - An ended job is read from the job history.
-//   - Any other failure is an error, since it says nothing about the job.
-func (p *pbsClient) States(ctx context.Context, ids []model.JobID) (map[model.JobID]model.JobState, error) {
-	if p.qstatBin == "" {
-		return nil, model.NewClusterError("PBS", "job status", fmt.Errorf("qstat not found"))
-	}
-	return command.StatesEach(ids, func(id string) (model.JobState, error) {
-		out, err := command.Run(ctx, "PBS", "job-status", p.qstatBin, "-f", id)
-		if pbsSaid(err, out, pbsExitFinishedJob, "Job has finished") {
-			out, err = command.Run(ctx, "PBS", "job-history", p.qstatBin, "-x", "-f", id)
-		}
-		if pbsSaid(err, out, pbsExitUnknownJob, "Unknown Job Id") {
-			return model.JobNotFound, nil
-		}
-		if err != nil {
-			return model.JobUnknown, model.NewClusterError("PBS", "job status", command.WithOutput(err, out))
-		}
-		return pbsJobState(string(out)), nil
-	})
-}
-
-// pbsSaid reports whether a PBS command failed with this exit status and these words.
-func pbsSaid(err error, out []byte, status int, words string) bool {
-	var exit *exec.ExitError
-	return errors.As(err, &exit) && exit.ExitCode() == status && strings.Contains(string(out), words)
-}
-
-// pbsSubstateDeleted is the substate of a job that ended because a user deleted it.
-const pbsSubstateDeleted = "91"
-
-// pbsSubstateHeld is the substate of a held job. A job that waits for another is H too, with a substate of its own.
-const pbsSubstateHeld = "20"
-
-// pbsJobState reads job_state from qstat -f. A finished job succeeded when its Exit_status is 0.
-//   - B is an array with a task that has started, and S a suspended job.
-//   - A task of a held array is Q, and only its substate says held.
-//   - F is a job that ended, and X a task that ended in an array that still runs.
-//   - A job without an Exit_status never ran: it was deleted while it waited, or its dependency could not be met.
-func pbsJobState(out string) model.JobState {
-	fields := map[string]string{}
-	for _, line := range strings.Split(out, "\n") {
-		if key, value, ok := strings.Cut(strings.TrimSpace(line), " = "); ok {
-			fields[key] = value
-		}
-	}
-	switch fields["job_state"] {
-	case "Q", "H", "W", "T":
-		if fields["substate"] == pbsSubstateHeld {
-			return model.JobHeld
-		}
-		return model.JobPending
-	case "R", "E", "B":
-		return model.JobRunning
-	case "S":
-		return model.JobSuspended
-	case "C", "F", "X":
-		switch {
-		case fields["substate"] == pbsSubstateDeleted || fields["Exit_status"] == "":
-			return model.JobCancelled
-		case fields["Exit_status"] == "0":
-			return model.JobSuccess
-		}
-		return model.JobFailed
-	}
-	return model.JobUnknown
-}
-
-// Cancel runs qdel for each job.
-func (p *pbsClient) Cancel(ctx context.Context, ids []model.JobID) ([]model.CancelResult, error) {
-	qdelBin := command.Sibling(p.qsubBin, "qdel")
-	if qdelBin == "" {
-		return nil, model.NewClusterError("PBS", "cancel jobs", fmt.Errorf("qdel not found"))
-	}
-	return command.CancelEach(ctx, "PBS", qdelBin, ids)
 }

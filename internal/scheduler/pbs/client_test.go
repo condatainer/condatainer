@@ -130,11 +130,10 @@ func TestPbsDependencyOnAnEndedJob(t *testing.T) {
 	dir := t.TempDir()
 	for name, script := range map[string]string{
 		"qstat": `case "$*" in
-"-f 1" | "-f 2") echo "qstat: Job has finished" >&2; exit 35 ;;
-"-x -f 1") printf 'job_state = F\nExit_status = 0\n' ;;
-"-x -f 2") printf 'job_state = F\nExit_status = 1\n' ;;
-"-f 3") echo 'job_state = R' ;;
-"-f 4") echo "qstat: Unknown Job Id 4" >&2; exit 153 ;;
+*"-x 1") echo '{"Jobs":{"1.srv":{"job_state":"F","Exit_status":0}}}' ;;
+*"-x 2") echo '{"Jobs":{"2.srv":{"job_state":"F","Exit_status":1}}}' ;;
+*"-x 3") echo '{"Jobs":{"3.srv":{"job_state":"R"}}}' ;;
+*"-x 4") echo "qstat: Unknown Job Id 4.srv" >&2; exit 153 ;;
 *) echo "cannot connect" >&2; exit 255 ;;
 esac`,
 		"qsub": `echo "$*" >"` + dir + `/args"; echo 9.srv`,
@@ -168,28 +167,24 @@ esac`,
 
 // The answers of qstat are those of PBS Pro 19.0.0 and OpenPBS 23.06.06.
 func TestPbsStatesTellsAGoneJobFromNoAnswer(t *testing.T) {
-	const finished = "echo 'qstat: 5.srv Job has finished, use -x or -H to obtain historical job information' >&2; exit 35"
+	const unknown = "echo 'qstat: Unknown Job Id 5.srv' >&2; exit 153"
 	for _, c := range []struct {
-		name, plain, history string
+		name, history, queue string
 		want                 model.JobState
 		answered             bool
 	}{
-		{"no record", "echo 'qstat: Unknown Job Id 5.srv' >&2; exit 153", "", model.JobNotFound, true},
-		{"ended well", finished, "printf 'Job Id: 5.srv\n    job_state = F\n    Exit_status = 0\n'", model.JobSuccess, true},
-		{"ended badly", finished, "printf 'Job Id: 5.srv\n    job_state = F\n    Exit_status = 1\n'", model.JobFailed, true},
-		{"left the history meanwhile", finished, "echo 'qstat: Unknown Job Id 5.srv' >&2; exit 153", model.JobNotFound, true},
+		{"no record", unknown, "exit 9", model.JobNotFound, true},
+		{"ended", `echo '{"Jobs":{"5.srv":{"job_state":"F","Exit_status":0}}}'`, "exit 9", model.JobSuccess, true},
+		{"no history, running", "", `echo '{"Jobs":{"5.srv":{"job_state":"R"}}}'`, model.JobRunning, true},
+		{"no history, no record", "", unknown, model.JobNotFound, true},
+		{"nothing said", "", "", model.JobUnknown, true},
 		{"server stopped", "echo 'qstat: cannot connect to server srv (errno=111)' >&2; exit 255", "", model.JobUnknown, false},
 		{"the exit status without the words", "exit 153", "", model.JobUnknown, false},
+		{"a cut document", `echo '{"Jobs":{"5.srv":{"job_st'`, "", model.JobUnknown, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			dir := t.TempDir()
-			script := "#!/bin/sh\nif [ \"$1\" = -x ]; then\n" + c.history + "\nexit $?\nfi\n" + c.plain + "\n"
-			for name, text := range map[string]string{"qsub": "#!/bin/sh\n", "qstat": script} {
-				if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o755); err != nil {
-					t.Fatal(err)
-				}
-			}
-			state, err := model.StateOf(context.Background(), newPbsClient(filepath.Join(dir, "qsub")), "5.srv")
+			p := &pbsClient{qstatBin: schedulertest.FakeTool(t, "case \"$*\" in *-x*)\n"+c.history+"\n;; *)\n"+c.queue+"\n;; esac")}
+			state, err := model.StateOf(context.Background(), p, "5.srv")
 			if state != c.want || (err == nil) != c.answered {
 				t.Errorf("state = %v, %v; want %v, answered %v", state, err, c.want, c.answered)
 			}

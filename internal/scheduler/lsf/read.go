@@ -112,8 +112,8 @@ func (span lsfSpanInfo) setMemory(rs *model.ResourceSpec, hasN bool, h model.Hos
 	}
 }
 
-// lsfAffinityRe matches affinity[core(N)] in an LSF -R resource string.
-var lsfAffinityRe = regexp.MustCompile(`affinity\[core\((\d+)\)\]`)
+// lsfAffinityRe matches affinity[core(N)] in an LSF -R resource string, which bjobs prints as affinity[core(N)*1].
+var lsfAffinityRe = regexp.MustCompile(`affinity\[core\((\d+)\)(?:\*1)?\]`)
 
 // parseLsfResources consumes resource fields from the directive list using a two-pass
 // approach so that -n semantics can be resolved after all -R span/affinity info is known.

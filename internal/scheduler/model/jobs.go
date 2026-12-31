@@ -123,14 +123,16 @@ const (
 )
 
 // JobInfo is a job as the scheduler reports it. A figure the scheduler does not report is left zero.
+//   - Alias is another form of the ID that names the same job, such as one without the server. It is zero when the ID has one form.
 //   - ArrayIndex is the index of a task in its array, "" for any other job.
 //   - An array is one JobInfo with the array's ID and Tasks set. Its Cpus, MemMB and TimeLimit are per task.
-//   - Reason is why the job waits, is held or is suspended, in the scheduler's words.
+//   - Reason is why the job waits, is held or is suspended, or why the scheduler ended it, in the scheduler's words.
 //   - Cpus, MemMB and Gpus are the request while a job waits and the allocation once it runs.
 //     MemMB is the total over every node.
 //   - Elapsed is the time a job has run. TimeLimit is the longest it may run, or TimeUnlimited.
 type JobInfo struct {
 	ID         JobID
+	Alias      JobID
 	ArrayIndex string
 	Name       string
 	State      JobState
@@ -179,6 +181,73 @@ func (j JobInfo) IsTask() bool { return j.ID.IsTask() }
 // IsArray reports whether the job is an array standing for its tasks.
 func (j JobInfo) IsArray() bool { return j.Tasks != nil }
 
+// Named reports whether id names the job, or the array it is a task of, in either form of the ID.
+func (j JobInfo) Named(id JobID) bool { return id.Covers(j.ID) || id.Covers(j.Alias) }
+
+// ResolveIDs is ids with each one that a job in jobs has as its alias in the form of that job's ID.
+// An ID that names none of the jobs stays as it is.
+func ResolveIDs(ids []JobID, jobs []JobInfo) []JobID {
+	forms := map[JobID]JobID{}
+	for _, j := range jobs {
+		if j.Alias != (JobID{}) {
+			forms[j.Alias], forms[j.Alias.Whole()] = j.ID, j.ID.Whole()
+		}
+	}
+	out := make([]JobID, len(ids))
+	for i, id := range ids {
+		out[i] = id
+		if form, ok := forms[id]; ok {
+			out[i] = form
+		}
+	}
+	return out
+}
+
+// AnswerIDs is the jobs that each ID names, in the order of ids and each job once.
+// An ID that names none of jobs has one entry, with the state that missing gives it.
+func AnswerIDs(ids []JobID, jobs []JobInfo, missing func(JobID) JobState) []JobInfo {
+	var out []JobInfo
+	seen := map[JobID]bool{}
+	for _, id := range ids {
+		found := false
+		for _, j := range jobs {
+			if !j.Named(id) {
+				continue
+			}
+			found = true
+			if !seen[j.ID] {
+				seen[j.ID] = true
+				out = append(out, j)
+			}
+		}
+		if !found && !seen[id] {
+			seen[id] = true
+			out = append(out, JobInfo{ID: id, State: missing(id)})
+		}
+	}
+	return out
+}
+
+// StatesOf is the state of each ID from jobs, that of its tasks together for an array.
+// An ID that names none of jobs has the state that missing gives it.
+func StatesOf(ids []JobID, jobs []JobInfo, missing func(JobID) JobState) map[JobID]JobState {
+	states := make(map[JobID]JobState, len(ids))
+	for _, id := range ids {
+		var tasks ArrayTasks
+		for _, j := range jobs {
+			if j.Named(id) {
+				tasks.Add(j)
+			}
+		}
+		if tasks.Total() == 0 {
+			states[id] = missing(id)
+		} else {
+			states[id] = tasks.State()
+		}
+	}
+	return states
+}
+
 // ListOptions says how much of each job a listing reads.
 // Full asks for the times, the log paths and the process layout, which a table does not show.
 type ListOptions struct {
@@ -221,7 +290,7 @@ func GroupArrayTasks(jobs []JobInfo, complete bool) []JobInfo {
 		i, seen := at[j.ID.Whole()]
 		if !seen {
 			array := j
-			array.ID, array.ArrayIndex = j.ID.Whole(), ""
+			array.ID, array.Alias, array.ArrayIndex = j.ID.Whole(), j.Alias.Whole(), ""
 			array.Tasks = &ArrayTasks{}
 			array.NodeList, array.NodeCount = nil, 0
 			array.Elapsed, array.StartTime, array.EndTime = 0, time.Time{}, time.Time{}

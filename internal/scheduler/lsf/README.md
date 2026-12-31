@@ -34,17 +34,30 @@
 - GPUs for each rank are `num=N` for each host when every host has the same ranks, and `num=N/task` otherwise.
   - 10.1.0.15 takes `num=1/task` and refuses an unknown word there.
 
-## Status
+## Jobs and cancel
 
-- `bjobs` for a job LSF has no record of prints `Job <7> is not found` and exits 0, or 255 when it was asked for several. So the words are read, not the exit status.
-- `PSUSP` is a held job. `USUSP` is a job its user suspended with `bstop`. Measured on 10.1.0.15.
+- One `bjobs -a -o` answers for every ID, waiting, running or ended. Measured on 10.1.0.15:
+  - A job with no record is `Job <7> is not found` on stderr, with exit 0 or 255. So the words are read, not the exit status.
+  - A field that this release does not know fails the whole call and is named. It is left out and the call is made again.
+  - `LSB_DISPLAY_YEAR=Y` in the environment gives times a year and seconds.
+  - The delimiter can be a control character. `|` is in a dependency such as `done(1) || ended(2)`.
+  - `pend_reason` stays after the job has started, so it is read only while the job waits.
+  - `min_req_proc` is the ranks of a job, and `nreq_slot` counts the CPUs of `affinity[core(2)]` too.
+  - `combined_resreq` has the request of a job that waits and of one that runs. `effective_resreq` is empty until it runs.
+  - `LSB_HMS_TIME_FORMAT=y` prints every time as `01:30:00`. `ABS_RUNLIMIT=N` prints a limit as `10.0/node1`.
+  - A new job has no `combined_resreq` for some seconds, and its limit is multiplied by a host's CPU factor. The limit is left out until then.
+- `PSUSP` is a held job. `USUSP` is a job its user suspended with `bstop`.
 - `bjobs` with the ID of an array has a row for each task, so all of them are read. The first one may have ended.
 - `EXIT` is also the state of a job between two runs and of a cancelled one. Only `exit_reason` tells them apart. Measured on 10.1.0.15:
   - `TERM_REQUEUE_OWNER` for about 5 seconds after `brequeue`, for a job and for an array task. The job is pending.
-  - `TERM_OWNER` after `bkill`. The job is cancelled.
-  - `-` for a job that failed by itself, and `TERM_RUNLIMIT` for one over its time.
-- The reason is a second call, made only for an `EXIT` job. A `bjobs` without that field leaves the job failed.
+  - `TERM_OWNER` after `bkill`, `TERM_ADMIN` when an admin did it, and `TERM_ORPHAN_SYSTEM` for a job whose parent failed. The job is cancelled.
+  - `TERM_EXTERNAL_SIGNAL` for a job that a signal ended. `exit_code` is then the signal.
+  - `-` for a job that failed by itself, `TERM_RUNLIMIT` for one over its time and `TERM_MEMLIMIT` for one over its memory.
 - `ZOMBI` is a job on a host that LSF cannot reach. It may still run there, so it is not over.
+  - `bkill -r` also gave `ZOMBI`, with `TERM_FORCE_OWNER` or `TERM_FORCE_ADMIN`.
+- LSF does not say which parent keeps a job waiting. A parent is shown as the failed one only when it is the only one.
+- The memory shown is the one of `rusage`, as the site counts it. `-M` is a limit and is not shown.
+- `bkill` takes every ID in one call and has a line for each. An ID without a line counts as not cancelled.
 - At the time limit LSF sends `USR2` to every process of the job. It is a stop signal, so the log of such a job has its end and a helper records one.
 - LSF forgets an ended job after `CLEAN_PERIOD`, one hour by default. It is then `notfound`.
 
@@ -85,6 +98,8 @@ What the code assumes and no run has shown. Check each on the real scheduler, th
 - A site with more slots than CPUs on a host. The idle CPUs are at most the CPUs.
 - Queues of another cluster, such as `all@cluster2`. They show no figures.
 - `ZOMBI` reads as running.
+- `gpu_num` is shown as the GPUs of a job. It was `-` in every job run here.
+- `LSF_UNIT_FOR_LIMITS` for the memory in `combined_resreq`. `bjobs` is read as printing MB unless it is set.
 - Any other reason that starts with `TERM_REQUEUE_` reads as pending, such as that of an exit code the queue requeues.
 - `SSUSP`, a job LSF itself suspended, reads as suspended.
 - `bjobs` and `bkill` with the server unreachable. Record the exit code and the text.

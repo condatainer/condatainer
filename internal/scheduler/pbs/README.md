@@ -59,19 +59,32 @@
 
 ## Jobs and cancel
 
-- Measured on PBS Pro 19.0.0 and OpenPBS 23.06.06:
-  - `qstat -f` exits 153 with `Unknown Job Id` for an ID with no record. With no job history, that is every ended job.
-  - It exits 35 with `Job has finished` for an ended job in the history. `qstat -x -f` then has its `Exit_status`.
+- Jobs are read as JSON, one call for every ID. Measured on PBS Pro 19.0.0, OpenPBS 22.05.11 and 23.06.06:
+  - `qstat -x` answers for jobs that wait, run and ended. With no job history on the server it exits 0 and prints no job, not even a running one.
+    So an empty answer is followed by a call without `-x`.
+  - The jobs that exist are on stdout, and each ID with no record has its line on stderr, `Unknown Job Id`. The exit status is then 153.
+    That line can be printed in the middle of the document, so the two streams are read apart.
+  - Without `-x` an ended job is `Job has finished`, exit 35.
   - It exits 255 with `cannot connect to server` when the server is stopped.
-  - `qstat -x` with no job history exits 0 and prints nothing on stdout, for a running job too. So `qstat -f` is asked first.
-  - `qdel` uses the same codes and words for a job that is gone. A stopped server is exit 111 or 162, by version.
-- A job is taken as gone on the exit status and the words together, since a site can wrap `qstat`.
-- Measured on OpenPBS 23.06.06 and 22.05.11:
+- An error line that is about no ID makes the whole answer an error, since the document then says nothing of the jobs it lacks.
+- `qstat -f` shows every user's jobs where the server has `query_other_jobs`, so the owner is checked.
+- `qdel` takes every ID in one call. It deletes what it can and has a line for each other.
+  - PBS Pro 19.0.0 prints `Job has finished` without the ID. With several IDs that job counts as cancelled, since nothing tells which one it is.
+  - A stopped server is exit 111 or 162, by version.
+- States, measured on OpenPBS 23.06.06 and 22.05.11:
   - `H` is a held job with `substate` 20, and a job that waits for another with 22. A job that is both has 22, and reads as pending.
-  - A task of a held array is `Q`, and only its `substate` 20 says held.
+  - A task of a held array is `Q`. Its `substate` is 20 on 18.1.4, 19.0.0 and 20.0.1, and 10 on 22.05.11 and 23.06.06.
+  - So a task takes the `substate` of its array, which is 20 on each. The ID of one task alone has no row for the array, and reads as pending.
   - `S` is a suspended job. Only an admin can suspend one.
+  - An array that runs already has an `Exit_status`, which is not read. A task that ended in it is `X`.
 - `substate` 91 is a deleted job. Its `Exit_status` is 271, which PBS Pro 19.0.0 also gives a job over its time or memory.
+  - So such a job is failed with no reason on 19.0.0. OpenPBS says -29 for the time and -27 for the memory.
 - A job that never ran has no `Exit_status`. One dropped since its dependency failed has `substate` 92, the same as a success.
+- PBS does not say which parent keeps a job waiting. A parent is shown as the failed one only when it is the only one.
+- A held job has no `comment`, so its reason is the kind of hold.
+- The nodes of a job that waits are shown only for one chunk, since chunks can share a host.
+- `resources_used` of a running job is updated now and then, so its elapsed time is counted from its start by the server's clock.
+- `obittime` is the end of a job. PBS Pro 19.0.0 has only `mtime`.
 
 ## Queues
 
@@ -110,3 +123,6 @@ What the code assumes and no run has shown. Check each on the real scheduler, th
 
 - Where `qsub` prints a site's note for a job it accepts. A server hook cannot print one, so it needs a site with a wrapper or a `qsub` plugin.
 - The first PBS version that takes `-J 1-5%2`.
+- `Hold_Types` `o` and `s` read as an operator and a system hold.
+- `Resource_List.ngpus` is shown as the GPUs of a job. No job with real GPUs was run.
+- A job that was moved to another server, `M`, reads as unknown.

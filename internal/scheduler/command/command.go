@@ -2,6 +2,7 @@
 package command
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -73,6 +74,27 @@ func Run(ctx context.Context, schedulerName, operation, bin string, args ...stri
 
 // RunEnv is Run with the given environment. A nil env inherits the process's.
 func RunEnv(ctx context.Context, env []string, schedulerName, operation, bin string, args ...string) ([]byte, error) {
+	var out bytes.Buffer
+	err := run(ctx, env, &out, &out, schedulerName, operation, bin, args)
+	return out.Bytes(), err
+}
+
+// RunSplit is RunEnv with what the command printed on stdout and on stderr apart.
+// A document on stdout needs it, since a line of stderr can land in the middle of the document.
+func RunSplit(ctx context.Context, env []string, schedulerName, operation, bin string, args ...string) (stdout, stderr []byte, err error) {
+	var out, errOut bytes.Buffer
+	err = run(ctx, env, &out, &errOut, schedulerName, operation, bin, args)
+	return out.Bytes(), errOut.Bytes(), err
+}
+
+// Exited reports whether err is a command that ran and exited with a failure, which is not a timeout or a tool that did not start.
+func Exited(err error) bool {
+	var exit *exec.ExitError
+	return errors.As(err, &exit)
+}
+
+// run runs the command and fills stdout and stderr, which are empty when it was stopped.
+func run(ctx context.Context, env []string, stdout, stderr *bytes.Buffer, schedulerName, operation, bin string, args []string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -85,17 +107,22 @@ func RunEnv(ctx context.Context, env []string, schedulerName, operation, bin str
 	cmd := exec.CommandContext(runCtx, bin, args...)
 	cmd.Env = env
 	cmd.WaitDelay = outputWaitDelay
-	out, err := cmd.CombinedOutput()
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	err := cmd.Run()
 	switch {
 	case err == nil:
-		return out, nil
+		return nil
 	case ctx.Err() != nil:
-		return nil, fmt.Errorf("%s: %q stopped: %w", schedulerName, operation, ctx.Err())
+		err = fmt.Errorf("%s: %q stopped: %w", schedulerName, operation, ctx.Err())
 	case runCtx.Err() != nil:
-		return nil, &model.TimeoutError{Scheduler: schedulerName, Operation: operation, Timeout: Timeout}
+		err = &model.TimeoutError{Scheduler: schedulerName, Operation: operation, Timeout: Timeout}
 	case errors.Is(err, exec.ErrWaitDelay):
 		// The command succeeded, and only a child it left behind held the output open.
-		return out, nil
+		return nil
+	default:
+		return err
 	}
-	return out, err
+	stdout.Reset()
+	stderr.Reset()
+	return err
 }

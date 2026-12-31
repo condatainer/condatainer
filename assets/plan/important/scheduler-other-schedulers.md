@@ -2,7 +2,7 @@
 
 Status: SLURM is done and checked on two real clusters. The other schedulers are open.
 The feature is not promoted. It is under testing, and the user docs do not mention it.
-PBS, LSF and HTCondor have no `jobs`, job lookup, `cancel` or idle figures.
+PBS, LSF and HTCondor have `jobs`, job lookup and `cancel`, checked in containers.
 PBS and HTCondor were run in Docker containers with `run` jobs. Helper jobs were not run there.
 LSF 10.1.0.15 was run in Docker containers with `run` and `create` jobs.
 None of the three has run on a real cluster.
@@ -71,7 +71,7 @@ Every line stays under 100 columns, so a terminal shows it without wrapping.
 - A node type's CPUs are the node's total. A site may reserve some, so a fit can still be refused.
 - No node listing. Per-node diagnosis stays with the scheduler's own tools.
 - A per-job cap (a QOS, `resources_max`, `MEMLIMIT`) limits a job, not a node. It is not modelled.
-- `jobs` and `cancel` are SLURM only. Others print `listing jobs is not supported on PBS`.
+- `jobs` and `cancel` work on every scheduler, with one or two calls for any number of IDs.
 - `cancel` asks before it cancels jobs a name picked.
 
 ### Terminal output
@@ -184,7 +184,7 @@ Fix these before, or with, the first other scheduler.
 - `internal/scheduler/jobs.go`: `idLess` and `splitTaskSuffix` sort IDs of the form `123_4`.
   - PBS `123[4].server`, LSF `123[4]` and HTCondor `cluster.proc` need their own order.
   - Let the scheduler give a sort key, or compare through `ArrayID` and `TaskID`.
-- The help of `jobs` and `cancel` uses `245068_4`-style IDs.
+- The examples of `jobs` and `cancel` use `245068_4`-style IDs. The help says to write an ID as the scheduler prints it.
   - Make it neutral, or let each scheduler describe its IDs.
 - `ResourceLimits.State` and `IsUp()` use SLURM's word `up`.
   - PBS (enabled and started) and LSF (`Open:Active`) must map to it for `partitions`.
@@ -219,9 +219,8 @@ Run on PBS Pro 19.0.0, OpenPBS 23.06.06 and HTCondor 26.0.3.
 
 ## Other schedulers
 
-This part is what listing, looking up and cancelling jobs still needs.
-A line that says "measured" was seen in a container. The rest comes from documentation.
-Confirm every command and field against the site's documentation and a probe before building.
+Listing, looking up and cancelling jobs is done on all three. What was measured is in the README of each package.
+Real GPUs, and a real cluster of each kind, are still open.
 
 ### Partitions on the other schedulers
 

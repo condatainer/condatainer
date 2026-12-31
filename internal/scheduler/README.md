@@ -4,11 +4,11 @@ One interface over SLURM, PBS, LSF and HTCondor: submit, parse a script's direct
 
 - What was run on a real system:
   - SLURM is the tested target, run on a cluster.
-  - HTCondor 26.0.3 was run end to end in a docker container: submit, arrays, status, cancel, partitions and the variables a job gets.
-  - PBS Pro 19.0.0 and OpenPBS 23.06.06 were run in docker containers: submit, arrays, dependencies, status, cancel, partitions and the variables a job gets.
+  - HTCondor 26.0.3 was run end to end in a docker container: submit, arrays, status, job listing, cancel, partitions and the variables a job gets.
+  - PBS Pro 19.0.0 and OpenPBS 23.06.06 were run in docker containers: submit, arrays, dependencies, status, job listing, cancel, partitions and the variables a job gets.
     - A job ran in a container on OpenPBS only, since the PBS Pro image has a glibc older than Apptainer needs.
     - MPI ran on OpenPBS, with MPICH and with Open MPI built for PBS, on one machine and across two.
-  - LSF 10.1.0.15 (Community Edition 10.2.0.15) was run in two docker containers: submit, arrays, dependencies, status, partitions, chained builds and ranks across two machines.
+  - LSF 10.1.0.15 (Community Edition 10.2.0.15) was run in two docker containers: submit, arrays, dependencies, status, job listing, cancel, partitions, chained builds and ranks across two machines.
 - What belongs to one scheduler is in the README of its package: `slurm`, `pbs`, `lsf` and `htcondor`.
 
 ## Directives
@@ -224,9 +224,11 @@ Both sides.
 - Call counts are fixed, since each call loads the scheduler's server.
 - The table fits the terminal by cutting NAME, NODE and NOTE. `--no-trunc` and output that is not a terminal cut nothing.
 - A listing reads the times, log paths and process layout only for `--json` and `--detail`. The table does not show them.
-- A call runs without the user's defaults for that tool, with a standard time format.
-  - They reshape the output, and no option switches each of them off.
-- Output is read at fixed widths with a delimiter check, since a job name may hold the delimiter.
+- A call runs without the user's defaults for that tool where they reshape the output, with a standard time format.
+- Output is read in a form that a job name or a path cannot break: fixed widths, a control character as delimiter, or JSON.
+- The answer is stdout alone. A tool that is asked for several IDs can print a line about one of them on stderr in the middle of its document.
+- An ID that the user types is matched to the listing in both of its forms, such as `4011` and `4011.pbs`. The scheduler's own form is shown and sent.
+- A job that no tool names is `unknown`. It is `notfound` only when the scheduler said so, or when it is another user's.
 - A state the map does not know is `unknown`, never a guess.
 - `held` and `suspended` are states, not notes on `pending` and `running`.
   - Neither is over. A paused job that counted as over would lose its build lock.

@@ -120,15 +120,22 @@ func hostFor(k *model.Kind) model.Host {
 func Configured() bool { return keyBin.Get() != "" }
 
 // Features are the things CondaTainer does with a scheduler beyond submitting to it, in the words of the commands.
-func Features(s model.Client) []string {
-	features := []string{"partitions"}
-	if _, ok := s.(model.JobLister); ok {
-		features = append(features, "jobs", "cancel")
+//   - missing are the ones it does not do with this one.
+//   - "mpi" is a job of several ranks.
+func Features(s model.Client) (supported, missing []string) {
+	add := func(ok bool, names ...string) {
+		if ok {
+			supported = append(supported, names...)
+		} else {
+			missing = append(missing, names...)
+		}
 	}
-	if len(s.Kind().Dependencies) > 0 {
-		features = append(features, "dependencies")
-	}
-	return features
+	_, lists := s.(model.JobLister)
+	add(true, "partitions")
+	add(lists, "jobs", "cancel")
+	add(len(s.Kind().Dependencies) > 0, "dependencies")
+	add(s.Kind().MultiRank, "mpi")
+	return supported, missing
 }
 
 // CanSubmit is nil when jobs are submitted, else the reason they are not: ErrSubmitOff or the error of Find.

@@ -56,7 +56,7 @@ func TestSchedulerInfoText(t *testing.T) {
 	t.Setenv("SLURM_JOB_ID", "1")
 	inside := runInfo(t, partitionLister{}, false)
 	clearJobEnv(t)
-	for _, want := range []string{"Type:      FAKE", "Binary:    /fake/bin/fsub (found on PATH)", "Version:   1.0", "Inside a job", "Supports:  partitions\n"} {
+	for _, want := range []string{"Type:           FAKE", "Binary:         /fake/bin/fsub (found on PATH)", "Version:        1.0", "Inside a job", "Supports:       partitions\n", "Not supported:  jobs, cancel, dependencies, mpi\n"} {
 		if !strings.Contains(inside, want) {
 			t.Errorf("output lacks %q:\n%s", want, inside)
 		}
@@ -66,17 +66,21 @@ func TestSchedulerInfoText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"sbatch (scheduler.bin)", "Status:    Available", "Supports:  partitions, jobs, cancel, dependencies"} {
-		if text := runInfo(t, real, false); !strings.Contains(text, want) {
+	text := runInfo(t, real, false)
+	for _, want := range []string{"sbatch (scheduler.bin)", "Status:         Available", "Supports:       partitions, jobs, cancel, dependencies, mpi\n"} {
+		if !strings.Contains(text, want) {
 			t.Errorf("output lacks %q:\n%s", want, text)
 		}
+	}
+	if strings.Contains(text, "Not supported") {
+		t.Errorf("Slurm supports everything:\n%s", text)
 	}
 }
 
 // With no scheduler to ask, the reason is given when it is a setting that is wrong.
 func TestSchedulerInfoWithNoScheduler(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	if text := runInfo(t, nil, false); !strings.Contains(text, "Status:    Not found\n") {
+	if text := runInfo(t, nil, false); !strings.Contains(text, "Status:         Not found\n") {
 		t.Errorf("output:\n%s", text)
 	}
 	settingstest.Override(t, "scheduler.type", "pbs")

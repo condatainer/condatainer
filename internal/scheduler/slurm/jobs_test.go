@@ -368,6 +368,13 @@ func TestParseSlurmGresRequest(t *testing.T) {
 		"gres/gpu:nvidia_h100_80gb_hbm3_1g.10gb:1": {{Type: "nvidia_h100_80gb_hbm3_1g.10gb", Count: 1}},
 		"gres/shard:4,gres/gpu:l40:1":              {{Type: "l40", Count: 1}},
 		"gres/gpu:l40:x":                           {},
+		"gpu:2":                                    {{Type: "gpu", Count: 2}},
+		"gpu:a100:1,gpu:t4:1":                      {{Type: "a100", Count: 1}, {Type: "t4", Count: 1}},
+		"gres:gpu":                                 {{Type: "gpu", Count: 1}},
+		"gres:gpu:a100:1,gres:shard:2":             {{Type: "a100", Count: 1}},
+		"gpumem:2":                                 {},
+		"cpu=2,gres/gpu=1":                         {{Type: "gpu", Count: 1}},
+		"gres/gpu:t4=1,gres/gpu:a100=2":            {{Type: "t4", Count: 1}, {Type: "a100", Count: 2}},
 	}
 	for in, want := range tests {
 		got := parseSlurmGresRequest(in)
@@ -393,6 +400,18 @@ func TestJobGpusFromTheRequestWhenTresAllocHasNone(t *testing.T) {
 	perJob := line(map[string]string{"State": "PENDING", "tres-alloc": "cpu=1,node=1", "tres-per-node": "N/A", "tres-per-job": "gres/gpu:1"})
 	if !reflect.DeepEqual(perJob.Gpus, []model.JobGpu{{Type: "gpu", Count: 1}}) {
 		t.Errorf("per job = %v", perJob.Gpus)
+	}
+	perTask := line(map[string]string{"State": "RUNNING", "tres-alloc": "cpu=6,node=2", "tres-per-node": "N/A", "tres-per-job": "N/A", "tres-per-task": "cpu=2,gres/gpu=1", "NumTasks": "3"})
+	if !reflect.DeepEqual(perTask.Gpus, []model.JobGpu{{Type: "gpu", Count: 3}}) {
+		t.Errorf("1 per task of 3 tasks = %v, want 3", perTask.Gpus)
+	}
+	perSocket := line(map[string]string{"State": "PENDING", "tres-alloc": "cpu=4,node=2", "tres-per-node": "N/A", "tres-per-socket": "gres:gpu:a100:1", "sct": "2:*:*", "NumTasks": "4"})
+	if !reflect.DeepEqual(perSocket.Gpus, []model.JobGpu{{Type: "a100", Count: 4}}) {
+		t.Errorf("1 per socket on 2 nodes of 2 sockets = %v, want 4", perSocket.Gpus)
+	}
+	both := line(map[string]string{"State": "PENDING", "tres-alloc": "cpu=2,node=1", "tres-per-job": "gpu:2", "tres-per-task": "gpu:1", "NumTasks": "2"})
+	if !reflect.DeepEqual(both.Gpus, []model.JobGpu{{Type: "gpu", Count: 2}}) {
+		t.Errorf("per job and per task = %v, want those of the job", both.Gpus)
 	}
 	counted := line(map[string]string{"State": "RUNNING", "tres-alloc": "cpu=1,node=1,gres/gpu:a100=1", "tres-per-node": "gres/gpu:t4:8"})
 	if !reflect.DeepEqual(counted.Gpus, []model.JobGpu{{Type: "a100", Count: 1}}) {

@@ -80,7 +80,10 @@
 - `JobID` is the raw ID of each array element, so a task comes from `ArrayJobID` and `ArrayTaskID`.
 - `tres-alloc` prints 1536 MB as `1.50G`. `sbatch` refuses a fraction, so one is read there and not in a script. Measured on 20.11 and 24.11.
 - Whether `tres-alloc` counts GPUs depends on the site.
-  - Where it does not, the request fields are read.
+  - Where it does not, the request fields are read. 20.11 writes `gpu:2` there, 21.08 and 22.05 `gres:gpu:2`, and 23.11 and later `gres/gpu:2`.
+  - `tres-per-task` has the CPUs too from 23.11 on, and `=` for `:` from 24.11 on: `cpu=2,gres/gpu=1`. It is multiplied by `NumTasks`.
+  - `tres-per-socket` is multiplied by the sockets of `sct`. Slurm refuses `--gpus-per-socket` without `--sockets-per-node`.
+  - Measured on 20.11, 21.08, 22.05, 23.11, 24.11 and 25.11.
 - `sacct -X` zeroes `TotalCPU`, so `sacct` runs without it.
 - `squeue` and `sacct` give different exit codes for a job the scheduler ended.
 - `scancel --me` is silent and exits 0 for a job of another user.

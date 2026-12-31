@@ -1,6 +1,7 @@
 package slurm
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -44,7 +45,8 @@ type squeueField struct {
 var squeueListFields = []squeueField{
 	{"ArrayJobID", 20}, {"ArrayTaskID", 12}, {"Name", 128}, {"State", 24}, {"Reason", 48},
 	{"Partition", 128}, {"NodeList", 512}, {"TimeUsed", 20}, {"TimeLimit", 20},
-	{"tres-alloc", 200}, {"tres-per-node", 120}, {"tres-per-job", 120}, {"Dependency", 300},
+	{"tres-alloc", 200}, {"tres-per-node", 120}, {"tres-per-job", 120}, {"tres-per-socket", 120}, {"tres-per-task", 120}, {"sct", 16},
+	{"Dependency", 300},
 	{"NumTasks", 12}, {"NTPerNode", 8}, {"cpus-per-task", 12},
 }
 
@@ -194,7 +196,7 @@ func jobFromSqueue(rec squeueRecord) model.JobInfo {
 
 	j.Cpus, j.MemMB, j.NodeCount, j.Gpus = parseSlurmTRES(v["tres-alloc"])
 	if len(j.Gpus) == 0 {
-		j.Gpus = requestedGpus(v["tres-per-job"], rec.cut["tres-per-job"], v["tres-per-node"], rec.cut["tres-per-node"], j.NodeCount)
+		j.Gpus = requestedGpus(rec, j.NodeCount)
 	}
 	if !rec.cut["NodeList"] {
 		j.NodeList = expandSlurmNodeList(v["NodeList"])
@@ -302,48 +304,47 @@ func parseSlurmTRES(tres string) (cpus int, memMB int64, nodes int, gpus []model
 }
 
 // requestedGpus is the GPUs a job asked for, for a site whose tres-alloc does not count GPUs.
-// A request per job is the total. A request per node is multiplied by the nodes of the job.
-// A field that was cut is not trusted.
-func requestedGpus(perJob string, jobCut bool, perNode string, nodeCut bool, nodes int) []model.JobGpu {
-	if gpus := parseSlurmGresRequest(perJob); len(gpus) > 0 && !jobCut {
+//   - The first field that names a GPU counts, times what it is for: the job, a node, a socket or a task.
+//   - A field that was cut is not trusted, and gives nothing.
+func requestedGpus(rec squeueRecord, nodes int) []model.JobGpu {
+	nodes = max(nodes, 1)
+	perNode, _, _ := strings.Cut(rec.value["sct"], ":")
+	sockets, _ := strconv.Atoi(perNode)
+	tasks, _ := strconv.Atoi(rec.value["NumTasks"])
+	for _, field := range []struct {
+		name  string
+		times int
+	}{{"tres-per-job", 1}, {"tres-per-node", nodes}, {"tres-per-socket", sockets * nodes}, {"tres-per-task", tasks}} {
+		gpus := parseSlurmGresRequest(rec.value[field.name])
+		if len(gpus) == 0 {
+			continue
+		}
+		if rec.cut[field.name] || field.times == 0 {
+			return nil
+		}
+		for i := range gpus {
+			gpus[i].Count *= field.times
+		}
 		return gpus
 	}
-	if nodeCut {
-		return nil
-	}
-	gpus := parseSlurmGresRequest(perNode)
-	for i := range gpus {
-		gpus[i].Count *= max(nodes, 1)
-	}
-	return gpus
+	return nil
 }
 
-// parseSlurmGresRequest reads a tres-per-node or tres-per-job field, such as "gres/gpu:quadro:2",
-// "gres/gpu:2" or "gres/gpu:a100:1,gres/gpu:t4:1". A GPU with no type is "gpu", and a count that is left out is 1.
-// Other resources and "N/A" give nothing.
+// slurmGpuRe matches a GPU in a request, with its type and count, as each release writes it: "gpu:2", "gres:gpu:2", "gres/gpu:a100:2" or "gres/gpu:a100=2".
+var slurmGpuRe = regexp.MustCompile(`^(?:gres[/:])?gpu(?::([^:=]+?))??(?:[:=](\d+))?$`)
+
+// parseSlurmGresRequest reads the GPUs of a tres-per-* field, such as "cpu=2,gres/gpu:a100=1,gres/gpu:t4=1".
+// A GPU with no type is "gpu", and a count that is left out is 1. Other resources and "N/A" give nothing.
 func parseSlurmGresRequest(field string) []model.JobGpu {
 	var gpus []model.JobGpu
 	for _, entry := range strings.Split(field, ",") {
-		rest, found := strings.CutPrefix(strings.TrimSpace(entry), "gres/gpu")
-		if !found {
+		m := slurmGpuRe.FindStringSubmatch(strings.TrimSpace(entry))
+		if m == nil {
 			continue
 		}
-		gpu := model.JobGpu{Type: "gpu", Count: 1}
-		rest = strings.TrimPrefix(rest, ":")
-		if rest != "" {
-			name, count, hasCount := strings.Cut(rest, ":")
-			if n, err := strconv.Atoi(rest); err == nil {
-				gpu.Count = n
-			} else {
-				gpu.Type = name
-				if hasCount {
-					n, err := strconv.Atoi(count)
-					if err != nil {
-						continue
-					}
-					gpu.Count = n
-				}
-			}
+		gpu := model.JobGpu{Type: cmp.Or(m[1], "gpu"), Count: 1}
+		if m[2] != "" {
+			gpu.Count, _ = strconv.Atoi(m[2])
 		}
 		if gpu.Count > 0 {
 			gpus = append(gpus, gpu)

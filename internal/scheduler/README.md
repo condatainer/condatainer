@@ -338,5 +338,8 @@ all of them import model: Kind, Client, jobs, resources, errors
 - What a site prints at the submit of a job it takes is shown as it is, on stderr.
   - The lines every job gets are left out by their form, since the text of a site can be anything.
   - `create` and `project restore` submit many jobs, so one text is shown once. The dashboard shows it at each start.
+- A command that runs for 10 seconds is named in a message, and is not stopped. `scheduler.timeout` is off by default.
+  - A stopped submit may still have submitted the job.
+  - A caller with a deadline of its own, such as the dashboard's polls, gets no message.
 - A command stopped at `scheduler.timeout` may be a site's wrapper script. Its child is left to end by itself.
   - Killing the whole process group needs a group of its own, and then Ctrl-C in a terminal no longer reaches the command.

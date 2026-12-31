@@ -1,13 +1,17 @@
 package command
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/scheduler/schedulertest"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -84,5 +88,55 @@ func TestRunSplitKeepsTheDocumentWhole(t *testing.T) {
 	out, said, err := RunSplit(context.Background(), nil, "TEST", "read", "sh", "-c", `printf '{"a":'; echo 'no such job' >&2; printf '1}'; exit 3`)
 	if string(out) != `{"a":1}` || string(said) != "no such job\n" || !Exited(err) {
 		t.Errorf("stdout %q, stderr %q, %v", out, said, err)
+	}
+}
+
+func TestALongWaitNamesTheCommand(t *testing.T) {
+	old := noticeAfter
+	noticeAfter = 100 * time.Millisecond
+	t.Cleanup(func() { noticeAfter = old })
+	slow, fast := schedulertest.FakeTool(t, "sleep 1\necho 12"), schedulertest.FakeTool(t, "echo 12")
+	limited, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	noticeOf := func(ctx context.Context, tool string) string {
+		var said bytes.Buffer
+		out, err := Run(logging.WithWriter(ctx, &said), "LSF", "submit", tool)
+		if err != nil || strings.TrimSpace(string(out)) != "12" {
+			t.Errorf("output = %q, %v; want 12 alone", out, err)
+		}
+		return said.String()
+	}
+	if got := noticeOf(context.Background(), slow); strings.Count(got, "\n") != 1 || !strings.Contains(got, filepath.Base(slow)) {
+		t.Errorf("a long wait says %q, want one line with the command", got)
+	}
+	if got := noticeOf(limited, slow); got != "" {
+		t.Errorf("a wait with a deadline says %q", got)
+	}
+	noticeAfter = time.Minute
+	if got := noticeOf(context.Background(), fast); got != "" {
+		t.Errorf("a short wait says %q", got)
+	}
+}
+
+func TestCommandsThatWaitTogetherGiveOneMessage(t *testing.T) {
+	old := noticeAfter
+	noticeAfter = 500 * time.Millisecond
+	t.Cleanup(func() { noticeAfter = old })
+	path := filepath.Join(t.TempDir(), "stderr")
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func(stderr *os.File) { os.Stderr = stderr }(os.Stderr)
+	os.Stderr = file
+	var all sync.WaitGroup
+	for range 4 {
+		tool := schedulertest.FakeTool(t, "sleep 1")
+		all.Go(func() { Run(context.Background(), "LSF", "list", tool) }) //nolint:errcheck
+	}
+	all.Wait()
+	file.Close()
+	if got, _ := os.ReadFile(path); strings.Count(string(got), "Still waiting") != 1 {
+		t.Errorf("stderr = %q, want one message", got)
 	}
 }

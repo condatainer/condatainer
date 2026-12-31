@@ -3,6 +3,7 @@ package lsf
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -10,7 +11,6 @@ import (
 
 	"github.com/condatainer/condatainer/internal/scheduler/command"
 	"github.com/condatainer/condatainer/internal/scheduler/model"
-	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // lsfClient is the Client of IBM Spectrum LSF.
@@ -129,11 +129,14 @@ func (l *lsfClient) Submit(ctx context.Context, scriptPath string, deps []model.
 	if err := Kind.CheckDependencies(deps); err != nil {
 		return model.JobID{}, err
 	}
-	// LSF reads the script from stdin, so bsub runs under a shell: bsub < script.lsf
-	words := append([]string{l.bsubBin}, buildLsfArgs(deps)...)
-	shellCmd := utils.ShellWords(words) + " < " + utils.ShellWord(scriptPath)
+	// bsub reads the script from its input.
+	script, err := os.Open(scriptPath)
+	if err != nil {
+		return model.JobID{}, model.NewSubmissionError("LSF", filepath.Base(scriptPath), "", err)
+	}
+	defer script.Close()
 	// With BSUB_QUIET in the user's shell bsub does not print the ID.
-	output, err := command.RunEnv(ctx, command.EnvWithout("BSUB_QUIET"), "LSF", "submit", "bash", "-c", shellCmd)
+	output, err := command.RunInput(ctx, command.EnvWithout("BSUB_QUIET"), script, "LSF", "submit", l.bsubBin, buildLsfArgs(deps)...)
 	if err != nil {
 		return model.JobID{}, model.NewSubmissionError("LSF", filepath.Base(scriptPath), string(output), err)
 	}

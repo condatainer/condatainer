@@ -11,8 +11,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -73,13 +75,58 @@ func WithOutput(err error, out []byte) error {
 	return fmt.Errorf("%w: %s", err, text)
 }
 
+// noticeAfter is how long a command may take before a message says that it is still running.
+var noticeAfter = 10 * time.Second
+
+var (
+	noticeMu   sync.Mutex
+	lastNotice time.Time
+)
+
+// firstNotice reports whether no other message was due a moment ago, so commands that started together give one.
+func firstNotice() bool {
+	noticeMu.Lock()
+	defer noticeMu.Unlock()
+	if time.Since(lastNotice) < noticeAfter/2 {
+		return false
+	}
+	lastNotice = time.Now()
+	return true
+}
+
+// noticeWait says which command keeps the user waiting once it has run for noticeAfter. stop ends it.
+//   - The message goes to the writer of ctx, else to stderr. Of the commands that wait at once on stderr, only one is named.
+//   - A caller with a deadline of its own does not wait for long, so it gets none.
+func noticeWait(ctx context.Context, schedulerName, bin string) (stop func()) {
+	if _, limited := ctx.Deadline(); limited {
+		return func() {}
+	}
+	done, ended := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(ended)
+		timer := time.NewTimer(noticeAfter)
+		defer timer.Stop()
+		select {
+		case <-done:
+		case <-timer.C:
+			text := fmt.Sprintf("Still waiting for %s: %s has not finished after %d seconds.", schedulerName, filepath.Base(bin), int(noticeAfter.Seconds()))
+			if w := logging.WriterFromCtx(ctx); w != nil {
+				fmt.Fprintln(w, text)
+			} else if firstNotice() {
+				utils.PrintMessage("%s", text)
+			}
+		}
+	}()
+	return func() { close(done); <-ended }
+}
+
 // outputWaitDelay is how long a stopped or ended command's children may hold its output open.
 const outputWaitDelay = 2 * time.Second
 
 // Run executes a scheduler CLI command with Timeout.
 //   - Returns TimeoutError if the command does not respond within the timeout.
 //   - Returns the error of ctx if the caller's own deadline or cancel stopped it.
-//   - If Timeout is 0, the command runs without a time limit.
+//   - If Timeout is 0, the command runs without a time limit. A message names one that takes long.
 //   - It runs with the user's own HOME, not home_override.
 func Run(ctx context.Context, schedulerName, operation, bin string, args ...string) ([]byte, error) {
 	return RunEnv(ctx, Env(), schedulerName, operation, bin, args...)
@@ -87,8 +134,13 @@ func Run(ctx context.Context, schedulerName, operation, bin string, args ...stri
 
 // RunEnv is Run with the given environment. A nil env inherits the process's.
 func RunEnv(ctx context.Context, env []string, schedulerName, operation, bin string, args ...string) ([]byte, error) {
+	return RunInput(ctx, env, nil, schedulerName, operation, bin, args...)
+}
+
+// RunInput is RunEnv with a file as the command's input. A nil file is no input.
+func RunInput(ctx context.Context, env []string, stdin *os.File, schedulerName, operation, bin string, args ...string) ([]byte, error) {
 	var out bytes.Buffer
-	err := run(ctx, env, &out, &out, schedulerName, operation, bin, args)
+	err := run(ctx, env, stdin, &out, &out, schedulerName, operation, bin, args)
 	return out.Bytes(), err
 }
 
@@ -96,7 +148,7 @@ func RunEnv(ctx context.Context, env []string, schedulerName, operation, bin str
 // A document on stdout needs it, since a line of stderr can land in the middle of the document.
 func RunSplit(ctx context.Context, env []string, schedulerName, operation, bin string, args ...string) (stdout, stderr []byte, err error) {
 	var out, errOut bytes.Buffer
-	err = run(ctx, env, &out, &errOut, schedulerName, operation, bin, args)
+	err = run(ctx, env, nil, &out, &errOut, schedulerName, operation, bin, args)
 	return out.Bytes(), errOut.Bytes(), err
 }
 
@@ -107,7 +159,7 @@ func Exited(err error) bool {
 }
 
 // run runs the command and fills stdout and stderr, which are empty when it was stopped.
-func run(ctx context.Context, env []string, stdout, stderr *bytes.Buffer, schedulerName, operation, bin string, args []string) error {
+func run(ctx context.Context, env []string, stdin *os.File, stdout, stderr *bytes.Buffer, schedulerName, operation, bin string, args []string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -121,7 +173,12 @@ func run(ctx context.Context, env []string, stdout, stderr *bytes.Buffer, schedu
 	cmd.Env = env
 	cmd.WaitDelay = outputWaitDelay
 	cmd.Stdout, cmd.Stderr = stdout, stderr
+	if stdin != nil {
+		cmd.Stdin = stdin
+	}
+	stopNotice := noticeWait(ctx, schedulerName, bin)
 	err := cmd.Run()
+	stopNotice()
 	switch {
 	case err == nil:
 		return nil

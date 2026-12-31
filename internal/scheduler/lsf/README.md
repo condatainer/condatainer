@@ -66,6 +66,8 @@
 - The memory shown is the one of `rusage`, as the site counts it. `-M` is a limit and is not shown.
 - `bkill` takes every ID in one call and has a line for each. An ID without a line counts as not cancelled.
 - At the time limit LSF sends `USR2` to every process of the job. It is a stop signal, so the log of such a job has its end and a helper records one.
+- With the server unreachable `bjobs`, `bkill` and `bqueues` never answer. With `MAX_PEND_JOBS` reached `bsub` tries again every 60 seconds.
+  - They are left to wait, and a message names them. Measured on 10.1.0.15.
 - LSF forgets an ended job after `CLEAN_PERIOD`, one hour by default. It is then `notfound`.
 
 ## Cluster limits
@@ -108,5 +110,4 @@ What the code assumes and no run has shown. Check each on the real scheduler, th
 - `gpu_num` is shown as the GPUs of a job. It was `-` in every job run here.
 - Any other reason that starts with `TERM_REQUEUE_` reads as pending, such as that of an exit code the queue requeues.
 - `SSUSP`, a job LSF itself suspended, reads as suspended.
-- `bjobs` and `bkill` with the server unreachable. Record the exit code and the text.
 - A site with `LSB_JOB_MEMLIMIT` or `LSB_MEMLIMIT_ENFORCE`. Only the cgroup limit of `LSB_RESOURCE_ENFORCE` was seen to end a job.

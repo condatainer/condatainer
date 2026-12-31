@@ -161,11 +161,11 @@ func TestBuildLsfArgs(t *testing.T) {
 func TestLsfSubmitAsksForTheJobID(t *testing.T) {
 	t.Setenv("BSUB_QUIET", "Y")
 	script := filepath.Join(t.TempDir(), "job.lsf")
-	if err := os.WriteFile(script, nil, 0o600); err != nil {
+	if err := os.WriteFile(script, []byte("#BSUB -J seven\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	l := &lsfClient{jobIDRe: regexp.MustCompile(`Job <(\d+)> is submitted`),
-		bsubBin: schedulertest.FakeTool(t, `[ -n "$BSUB_QUIET" ] || echo "Job <7> is submitted to queue <normal>."`)}
+		bsubBin: schedulertest.FakeTool(t, `read -r line; [ -n "$BSUB_QUIET" ] || [ "$line" != "#BSUB -J seven" ] || echo "Job <7> is submitted to queue <normal>."`)}
 	if id, err := l.Submit(context.Background(), script, nil); err != nil || id.String() != "7" {
 		t.Errorf("id = %q, %v; want 7", id, err)
 	}

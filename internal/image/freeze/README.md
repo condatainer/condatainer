@@ -22,6 +22,7 @@
 - The root is a bare sandbox directory made for the job. The host's system directories, the toolchain, the directories on `PATH` and the paths the caller names are bound into it.
   - A file is bound as its directory. A path that does not exist yet stands for its parent.
   - `/etc/passwd` and `/etc/group` are the exception and are bound as files. Binding `/etc` brings in the host's `resolv.conf`, which can be a link into `/run`, and the job's root has none.
+- `TMPDIR` in the job is the job's own directory. The host's value can name a directory that is not bound, as a scheduler's often does.
 - A `--fusemount` specification is split on spaces and commas, and quoting does not help.
   - A path with either is reached through a link in the job's directory.
   - A bind cannot carry a comma or a colon, so a path with one is refused.

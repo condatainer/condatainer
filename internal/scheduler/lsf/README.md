@@ -28,6 +28,7 @@
   - The value is written plain, in the site's terms. 10.1.0.15 takes `/task` and `/host` and reserves as the site's setting says.
   - Ranks without a `span` are the exception. Their number on a host is not known, so a per-host site gets `/task`.
     - Where LSF does not act on `/task`, a host with several of these ranks reserves the memory of one.
+- `bsub` takes a memory with a fraction, such as `rusage[mem=1.5GB]`, so a script's is read. Measured on 10.1.0.15.
 - `-M` is a limit, not a request. It is never read as memory.
 - `-M` is written only when the site enforces memory, which `lsf.conf` says and the environment of a user does not.
   - The limit is 10% over the request.
@@ -50,6 +51,7 @@
   - `min_req_proc` is the ranks of a job, and `nreq_slot` counts the CPUs of `affinity[core(2)]` too.
   - `combined_resreq` has the request of a job that waits and of one that runs. `effective_resreq` is empty until it runs.
   - `LSB_HMS_TIME_FORMAT=y` prints every time as `01:30:00`. `ABS_RUNLIMIT=N` prints a limit as `10.0/node1`.
+  - `LSF_UNIT_FOR_LIMITS` is the unit of the memory in `combined_resreq`, with two decimals. 1.5 GB is `1.50` with `GB`.
   - A new job has no `combined_resreq` for some seconds, and its limit is multiplied by a host's CPU factor. The limit is left out until then.
 - `PSUSP` is a held job. `USUSP` is a job its user suspended with `bstop`.
 - `bjobs` with the ID of an array has a row for each task, so all of them are read. The first one may have ended.
@@ -104,7 +106,6 @@ What the code assumes and no run has shown. Check each on the real scheduler, th
 - Queues of another cluster, such as `all@cluster2`. They show no figures.
 - `ZOMBI` reads as running.
 - `gpu_num` is shown as the GPUs of a job. It was `-` in every job run here.
-- `LSF_UNIT_FOR_LIMITS` for the memory in `combined_resreq`. `bjobs` is read as printing MB unless it is set.
 - Any other reason that starts with `TERM_REQUEUE_` reads as pending, such as that of an exit code the queue requeues.
 - `SSUSP`, a job LSF itself suspended, reads as suspended.
 - `bjobs` and `bkill` with the server unreachable. Record the exit code and the text.

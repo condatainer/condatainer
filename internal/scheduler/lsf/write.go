@@ -242,7 +242,7 @@ func parseLsfRunLimit(s string) (time.Duration, error) {
 	return time.Duration(h)*time.Hour + time.Duration(m)*time.Minute, nil
 }
 
-// parseLsfMemoryWithUnits parses an LSF rusage[mem=] or select[mem=] value to MB.
+// parseLsfMemoryWithUnits parses an LSF rusage[mem=] or select[mem=] value to MB, rounded up. It may have a fraction.
 //   - Per LSF docs, bare numbers in rusage[] and select[] default to MB.
 //   - LSF_UNIT_FOR_LIMITS overrides the default when set.
 func parseLsfMemoryWithUnits(memStr string) (int64, error) {
@@ -254,7 +254,7 @@ func parseLsfMemoryWithUnits(memStr string) (int64, error) {
 	if defaultUnit == "" {
 		defaultUnit = "MB" // rusage[mem=] and select[mem=] default to MB per LSF docs
 	}
-	result, err := units.ParseMemoryMBWithDefault(memStr, defaultUnit)
+	result, err := units.ParseFractionalMemoryMB(memStr, defaultUnit)
 	if err != nil {
 		return 0, fmt.Errorf("%w: %s", model.ErrInvalidMemoryFormat, memStr)
 	}

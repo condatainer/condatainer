@@ -157,6 +157,24 @@ func ParseMemoryMBWithDefault(memStr, defaultUnit string) (int64, error) {
 	}
 }
 
+// ParseFractionalMemoryMB reads a memory such as "1.50G" or "300" into MB, rounded up.
+// A number without a unit has defaultUnit, such as "KB", "MB" or "GB".
+func ParseFractionalMemoryMB(memStr, defaultUnit string) (int64, error) {
+	m := sizeInput.FindStringSubmatch(strings.ToLower(strings.TrimSpace(memStr)))
+	if m == nil {
+		return 0, fmt.Errorf("invalid memory format: %s", memStr)
+	}
+	unit := m[2]
+	if unit == "" {
+		unit = strings.ToLower(defaultUnit)
+	}
+	mb, ok := wholeMB(m[1], unit)
+	if !ok {
+		return 0, fmt.Errorf("invalid memory format: %s", memStr)
+	}
+	return mb, nil
+}
+
 // parseCompoundDuration parses Go-style duration strings with an optional integer days prefix.
 //   - Converts "Nd" to "N*24h" and delegates to time.ParseDuration.
 //   - Examples: "4d12h" → 108h, "2h30m", "1.5h", "1d2h30m45s".
@@ -245,18 +263,24 @@ func ParseSizeInput(s string) (int64, error) {
 	if m == nil {
 		return 0, refuse
 	}
-	unit, ok := sizeUnitMB[m[2]]
-	value, okValue := new(big.Rat).SetString(m[1])
-	if !ok || !okValue {
+	mb, ok := wholeMB(m[1], m[2])
+	if !ok || mb == 0 {
 		return 0, refuse
 	}
-	mb := value.Mul(value, unit)
+	return mb, nil
+}
+
+// wholeMB is number of unit in MB, rounded up. It is false for a unit that is not in sizeUnitMB and for a size too large.
+func wholeMB(number, unit string) (int64, bool) {
+	scale, ok := sizeUnitMB[unit]
+	value, okValue := new(big.Rat).SetString(number)
+	if !ok || !okValue {
+		return 0, false
+	}
+	mb := value.Mul(value, scale)
 	whole := new(big.Int).Quo(mb.Num(), mb.Denom())
 	if new(big.Rat).SetInt(whole).Cmp(mb) < 0 {
 		whole.Add(whole, big.NewInt(1))
 	}
-	if whole.Sign() <= 0 || !whole.IsInt64() {
-		return 0, refuse
-	}
-	return whole.Int64(), nil
+	return whole.Int64(), whole.IsInt64()
 }

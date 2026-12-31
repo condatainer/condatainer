@@ -261,9 +261,6 @@ func (l *lsfClient) jobFromRow(r lsfRow, now time.Time) model.JobInfo {
 	return j
 }
 
-// lsfFractionRe matches the fraction bjobs prints after the memory of a request, as in "rusage[mem=150.00]".
-var lsfFractionRe = regexp.MustCompile(`(mem=[0-9]+)\.[0-9]+`)
-
 // setRequest fills the nodes, CPUs, memory and GPUs.
 //   - A slot is a rank of N CPUs with affinity[core(N)]. Without it the slots may be ranks or threads, so no layout is given.
 //   - The memory of rusage[mem=X] is for each slot or for each host, as the site has it. It is left out when the number of
@@ -287,7 +284,7 @@ func (l *lsfClient) setRequest(j *model.JobInfo, r lsfRow) {
 	}
 	var span lsfSpanInfo
 	var asked model.ResourceSpec
-	if parseLsfRequirement(lsfFractionRe.ReplaceAllString(r["combined_resreq"], "$1"), &asked, &span) != nil {
+	if parseLsfRequirement(r["combined_resreq"], &asked, &span) != nil {
 		span.memMB = 0
 	}
 	switch {

@@ -97,6 +97,15 @@ func TestLsfWaitingMemory(t *testing.T) {
 	}
 }
 
+func TestLsfMemoryInTheUnitOfTheSite(t *testing.T) {
+	t.Setenv("LSF_UNIT_FOR_LIMITS", "GB")
+	for request, want := range map[string]int64{"rusage[mem=1.50]": 1536, "rusage[mem=0.20]": 205, "rusage[mem=2.00]": 2048} {
+		if j := (&lsfClient{}).jobFromRow(lsfRow{"stat": "PEND", "slots": "1", "combined_resreq": request}, time.Now()); j.MemMB != want {
+			t.Errorf("%q = %d MB, want %d", request, j.MemMB, want)
+		}
+	}
+}
+
 func TestParseLsfDuration(t *testing.T) {
 	for _, c := range []struct {
 		text string

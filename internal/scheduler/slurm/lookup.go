@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/condatainer/condatainer/internal/scheduler/command"
-	"github.com/condatainer/condatainer/internal/scheduler/directive"
 	"github.com/condatainer/condatainer/internal/scheduler/model"
+	"github.com/condatainer/condatainer/internal/utils/units"
 )
 
 // slurmFailures is why a job that SLURM reports as failed failed.
@@ -273,7 +273,7 @@ func parseSacctJobs(output string, fields []string) []model.JobInfo {
 			continue
 		}
 		if job, _, isStep := strings.Cut(id, "."); isStep {
-			if mb, err := directive.ParseMemoryMB(row["MaxRSS"]); err == nil && mb > peak[job] {
+			if mb, err := units.ParseFractionalMemoryMB(row["MaxRSS"], "MB"); err == nil && mb > peak[job] {
 				peak[job] = mb
 			}
 			continue

@@ -122,7 +122,7 @@ func TestLookupFinishedJobGetsItsUsageFromSacct(t *testing.T) {
 	if j.CpuTime == nil || *j.CpuTime != 2*time.Hour+57*time.Minute {
 		t.Errorf("cpu time = %v, want the job row's TotalCPU", j.CpuTime)
 	}
-	if j.PeakMemMB != 11617 {
+	if j.PeakMemMB != 11618 {
 		t.Errorf("peak mem = %d MB, want the highest MaxRSS of the steps", j.PeakMemMB)
 	}
 	if j.ExitCode == nil || *j.ExitCode != 0 {

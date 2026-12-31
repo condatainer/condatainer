@@ -116,6 +116,7 @@ func TestParseSlurmTRES(t *testing.T) {
 	}{
 		{"cpu=4,mem=400M,node=1,billing=4000", 4, 400, 1, nil},
 		{"cpu=8,mem=2G,node=2", 8, 2048, 2, nil},
+		{"cpu=1,mem=1.50G,node=1", 1, 1536, 1, nil},
 		{"cpu=2,mem=766000M,node=1,gres/gpu=1,gres/gpu:a100=1", 2, 766000, 1, []model.JobGpu{{Type: "a100", Count: 1}}},
 		{"cpu=1,mem=1G,node=1,gres/gpu=2", 1, 1024, 1, []model.JobGpu{{Type: "gpu", Count: 2}}},
 		{"cpu=1,gres/gpu:nvidia_h100_80gb_hbm3_1g.10gb=1", 1, 0, 0, []model.JobGpu{{Type: "nvidia_h100_80gb_hbm3_1g.10gb", Count: 1}}},

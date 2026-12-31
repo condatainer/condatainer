@@ -65,6 +65,7 @@
 - `scancel` gets `--user` with the numeric ID. `scancel --me` starts in 22.05.
 - `scontrol` is not called. `squeue -t all` gives the same records.
 - `JobID` is the raw ID of each array element, so a task comes from `ArrayJobID` and `ArrayTaskID`.
+- `tres-alloc` prints 1536 MB as `1.50G`. `sbatch` refuses a fraction, so one is read there and not in a script. Measured on 20.11 and 24.11.
 - Whether `tres-alloc` counts GPUs depends on the site.
   - Where it does not, the request fields are read.
 - `sacct -X` zeroes `TotalCPU`, so `sacct` runs without it.

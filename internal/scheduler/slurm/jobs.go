@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/condatainer/condatainer/internal/scheduler/command"
-	"github.com/condatainer/condatainer/internal/scheduler/directive"
 	"github.com/condatainer/condatainer/internal/scheduler/model"
+	"github.com/condatainer/condatainer/internal/utils/units"
 )
 
 var slurmJobIDRe = regexp.MustCompile(`^([0-9]+)(_[0-9]+)?$`)
@@ -284,7 +284,7 @@ func parseSlurmTRES(tres string) (cpus int, memMB int64, nodes int, gpus []model
 		case key == "cpu":
 			cpus, _ = strconv.Atoi(value)
 		case key == "mem":
-			memMB, _ = directive.ParseMemoryMB(value)
+			memMB, _ = units.ParseFractionalMemoryMB(value, "MB")
 		case key == "node":
 			nodes, _ = strconv.Atoi(value)
 		case key == "gres/gpu":

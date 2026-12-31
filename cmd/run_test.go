@@ -815,31 +815,6 @@ func TestSubmitThroughHostWithNoRelayIsAnError(t *testing.T) {
 	}
 }
 
-// Two runs of one script in the same second write their job files under two names, base and base-2.
-func TestCreateRunJobScriptTakesTheNextFreeName(t *testing.T) {
-	for _, sched := range []model.SchedulerType{model.SchedulerSLURM, model.SchedulerHTCondor} {
-		t.Run(string(sched), func(t *testing.T) {
-			dir := t.TempDir()
-			var logs []string
-			for _, want := range []string{"job_20261124_043410", "job_20261124_043410-2"} {
-				specs := &model.ScriptSpecs{Spec: &model.ResourceSpec{Nodes: 1, CpusPerRank: 1}}
-				jobSpec := &model.JobSpec{Command: "true", Specs: specs, UniqueName: true}
-				_, name, err := createRunJobScript(func(name string) (string, error) {
-					jobSpec.Name = name
-					return scheduler.WriteJobScript(scheduler.KindOf(sched), jobSpec, dir)
-				}, "job_20261124_043410", &specs.Control)
-				if err != nil || name != want {
-					t.Fatalf("name = %q, %v; want %q", name, err, want)
-				}
-				logs = append(logs, specs.Control.Stdout)
-			}
-			if logs[0] == logs[1] || !strings.HasSuffix(logs[1], "job_20261124_043410-2.log") {
-				t.Errorf("logs = %q", logs)
-			}
-		})
-	}
-}
-
 // A run in a one-task job warns when the job does not report its memory, since MEM is then the script's or the setting's.
 func TestMemoryGuessWarning(t *testing.T) {
 	specs := &model.ScriptSpecs{HasDirectives: true, Spec: &model.ResourceSpec{CpusPerRank: 3, MemPerNodeMB: 1024}}

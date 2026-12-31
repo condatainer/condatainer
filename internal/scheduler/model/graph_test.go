@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 )
@@ -14,6 +16,8 @@ type graphClient struct {
 	refuse string
 	calls  []string
 }
+
+func (c *graphClient) Kind() *Kind { return &Kind{} }
 
 func (c *graphClient) Submit(_ context.Context, script string, deps []Dependency) (JobID, error) {
 	if script == c.refuse {
@@ -77,4 +81,43 @@ func TestSubmitGraphPassesTheIDsOfTheNodesBefore(t *testing.T) {
 			t.Errorf("%s: %v\ncalls  %q\nreport %q", name, err, c.calls, report)
 		}
 	}
+}
+
+// A refused job leaves neither its script nor its submit file. An interrupted submission leaves both, as does a job that was taken.
+func TestSubmitGraphRemovesTheScriptOfARefusedJob(t *testing.T) {
+	for name, tc := range map[string]struct{ refused, interrupted, kept bool }{
+		"taken":       {kept: true},
+		"refused":     {refused: true},
+		"interrupted": {refused: true, interrupted: true, kept: true},
+	} {
+		dir := t.TempDir()
+		run, submit := filepath.Join(dir, "a--1.0.sh"), filepath.Join(dir, "a--1.0.sub")
+		for _, path := range []string{run, submit} {
+			if err := os.WriteFile(path, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		if tc.interrupted {
+			cancel()
+		}
+		c := &subClient{}
+		if tc.refused {
+			c.refuse = submit
+		}
+		SubmitGraph(ctx, c, Graph{Jobs: []Node{{Name: "a", Script: script(submit)}}}, func(Node, JobID, error) error { return nil }) //nolint:errcheck
+		cancel()
+		for _, path := range []string{run, submit} {
+			if _, err := os.Stat(path); (err == nil) != tc.kept {
+				t.Errorf("%s: %s is there = %v, want %v", name, filepath.Base(path), err == nil, tc.kept)
+			}
+		}
+	}
+}
+
+// subClient is a graphClient whose scheduler takes a submit file.
+type subClient struct{ graphClient }
+
+func (c *subClient) Kind() *Kind {
+	return &Kind{Script: ScriptParts{Ext: ".sh", SubmitFile: func(*JobSpec, string) []byte { return nil }}}
 }

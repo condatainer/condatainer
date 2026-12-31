@@ -113,12 +113,12 @@ Submit side.
 - `-m` is memory per rank.
   - With one rank it is the memory of the node, as typed.
   - With more it is per CPU, which rounds up, since the ranks per node may be unknown.
-- A run's job files are named `<script>_<YYYYMMDD_HHMMSS>`, and a name that is taken gets `-2`, `-3`, ...
-  - A loop of submits puts several in one second, and a shared name would run one job's script for another.
+- The files of a run, build or restore job are named `<name>_<YYYYMMDD_HHMMSS>`, and a name that is taken gets `-2`, `-3`, ...
+  - A loop of submits puts several in one second, and two builds of one overlay into different folders share a logs folder. A shared name would run one job's script for another.
   - The name is taken by creating the job script only when its path is free, so two processes never take one name.
   - `-N`, not `_N`: an array's per-element logs are `<name>_<index>_<arg>.log`, which `_N` would make ambiguous.
   - A finer timestamp would lengthen every path, and paths have a length cap.
-  - A build or restore job keeps one name per target and rewrites its file.
+  - The script of a refused build or restore job is removed, since no job is left to remove it.
 
 Both sides.
 
@@ -274,7 +274,7 @@ Both sides.
   - A graph is internal. No command takes one, so `run` submits one job, and `--afterok` stays a dependency.
 - `create` and `project restore` hand over a graph, so neither knows how a scheduler links its jobs.
 - Each ID is reported as soon as its job is taken, since a target's lock must name the job before the next one is submitted.
-- A job script is written right before its own submission. Its path comes from the overlay's name, so another run that builds the same name elsewhere writes the same file.
+- A job script is written right before its own submission. One that is never submitted then leaves no file.
 - `Submit` refuses a dependency the scheduler cannot express instead of dropping or downgrading it.
 - `run` checks before it builds or submits anything, so a refusal leaves nothing half-submitted.
 

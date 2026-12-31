@@ -1758,25 +1758,6 @@ func buildMpiRunCommand(contentScript string, containerFlags, scriptArgs []strin
 	return fmt.Sprintf("%s -n %d %s", utils.ShellWord(mpiexecPath), getRanks(specs), runCmd), nil
 }
 
-// maxRunNameSuffix is the last -N a run's file name takes before the submit fails.
-const maxRunNameSuffix = 99
-
-// createRunJobScript writes a run's job script under base, else base-2, base-3, ..., whichever is free first.
-//   - A name is taken by creating its script, so two runs of one script in the same second never share one.
-//   - control is reset before each try, since writing a script sets its log paths from the name.
-func createRunJobScript(create func(name string) (string, error), base string, control *model.RuntimeConfig) (path, name string, err error) {
-	saved := *control
-	name = base
-	for i := 2; ; i++ {
-		*control = saved
-		path, err = create(name)
-		if !errors.Is(err, os.ErrExist) || i > maxRunNameSuffix {
-			return path, name, err
-		}
-		name = fmt.Sprintf("%s-%d", base, i)
-	}
-}
-
 // detectNativeArrayDirective returns a non-empty string describing a native scheduler
 // array directive found in specs, or "" if none. Used to detect conflicts when the
 // --array CLI flag is also in use.
@@ -1833,12 +1814,10 @@ func submitRunJob(ctx context.Context, sched model.Client, originScriptPath, con
 		specs.ProxyVia = jobscript.LoginNode()
 	}
 
-	// Generate names: short name for job, timestamped name for files
+	// The job has the short name, and its files get the time added
 	baseName := filepath.Base(originScriptPath)
 	ext := filepath.Ext(baseName)
 	nameWithoutExt := strings.TrimSuffix(baseName, ext)
-	timestamp := time.Now().Format("20060102_150405")
-	fileBaseName := fmt.Sprintf("%s_%s", nameWithoutExt, timestamp)
 
 	// Set job name if not already set in script (short name for squeue)
 	if specs.Control.JobName == "" {
@@ -1846,17 +1825,14 @@ func submitRunJob(ctx context.Context, sched model.Client, originScriptPath, con
 	}
 
 	jobSpec := &model.JobSpec{
-		Command:    runCommand,
-		Specs:      specs,
-		Array:      arraySpec,
-		UniqueName: true,
+		Name:    nameWithoutExt,
+		Command: runCommand,
+		Specs:   specs,
+		Array:   arraySpec,
 	}
 
 	// Create the job script in the same directory as logs, under a name no other run holds
-	jobScriptPath, fileBaseName, err := createRunJobScript(func(name string) (string, error) {
-		jobSpec.Name = name
-		return scheduler.WriteJobScript(sched.Kind(), jobSpec, logsDir)
-	}, fileBaseName, &specs.Control)
+	jobScriptPath, err := scheduler.WriteNewJobScript(sched.Kind(), jobSpec, logsDir)
 	if err != nil {
 		return fmt.Errorf("failed to create job script: %w", err)
 	}
@@ -1879,7 +1855,7 @@ func submitRunJob(ctx context.Context, sched model.Client, originScriptPath, con
 	}
 
 	if arraySpec != nil {
-		safeName := strings.ReplaceAll(fileBaseName, "/", "--")
+		safeName := strings.ReplaceAll(jobSpec.Name, "/", "--")
 		for _, l := range arrayLogs(filepath.Join(logsDir, safeName), arraySeparateOutput) {
 			utils.PrintMessage("%s => %s", l.label, l.path)
 		}

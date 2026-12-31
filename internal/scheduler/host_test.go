@@ -7,8 +7,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
+	"github.com/condatainer/condatainer/internal/scheduler/jobscript"
 	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/scheduler/schedulertest"
 	"github.com/condatainer/condatainer/internal/settings"
@@ -290,5 +292,22 @@ func TestHostForIsOfTheOwnScheduler(t *testing.T) {
 	}
 	if h := hostFor(KindOf(model.SchedulerSLURM)); h.Bin != "" {
 		t.Errorf("Slurm on an LSF host: %+v", h)
+	}
+}
+
+// Two jobs of one name in the same second get files of their own, the second with -2.
+func TestWriteNewJobScriptTakesTheNextFreeName(t *testing.T) {
+	now := time.Date(2026, 11, 24, 4, 34, 10, 0, time.Local)
+	for _, sched := range []model.SchedulerType{model.SchedulerSLURM, model.SchedulerHTCondor} {
+		dir := t.TempDir()
+		for _, want := range []string{"tool--1.0_20261124_043410", "tool--1.0_20261124_043410-2"} {
+			specs := &model.ScriptSpecs{Spec: &model.ResourceSpec{Nodes: 1, CpusPerRank: 1}}
+			job := &model.JobSpec{Name: "tool/1.0", Command: "true", Specs: specs}
+			k := KindOf(sched)
+			path, err := jobscript.WriteNew(k, hostFor(k), job, dir, now)
+			if err != nil || strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)) != want || specs.Control.Stdout != filepath.Join(dir, want+".log") {
+				t.Errorf("%s: %s logs to %s, %v; want %s", sched, path, specs.Control.Stdout, err, want)
+			}
+		}
 	}
 }

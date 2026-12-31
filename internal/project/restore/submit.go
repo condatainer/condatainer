@@ -37,6 +37,7 @@ type Submitted struct {
 	Name     string
 	Identity meta.KeyRef
 	JobID    string
+	Log      string // where the job logs, empty for one that was already queued
 	// Destination is the project path the job will write, empty for a
 	// store-addressed artifact.
 	Destination string
@@ -82,6 +83,7 @@ func artifactKey(artifact string) string { return artifact + "\x00" }
 type preparedStep struct {
 	step        Step
 	reservation *reservation
+	log         *string // where the job logs, once its script is written
 }
 
 // inJob reports whether a job of this restore, submitted or prepared, makes the artifact.
@@ -377,8 +379,10 @@ func (j *jobs) prepare(root string, entry *lock.Entry, step Step, opts Options) 
 		return nil, adopted, nil
 	}
 
-	node := model.Node{Name: stepKey(step), Script: func() (string, error) {
-		return j.writeScript(root, entry, step, jobOptions(root, reservation.path, opts))
+	var log string
+	node := model.Node{Name: stepKey(step), Script: func() (path string, err error) {
+		path, log, err = j.writeScript(root, entry, step, jobOptions(root, reservation.path, opts))
+		return path, err
 	}}
 	for _, dependency := range step.needs() {
 		if parent := j.nodes[dependency]; parent != "" {
@@ -388,7 +392,7 @@ func (j *jobs) prepare(root string, entry *lock.Entry, step Step, opts Options) 
 		}
 	}
 	j.graph.Jobs = append(j.graph.Jobs, node)
-	j.prepared[node.Name] = preparedStep{step, reservation}
+	j.prepared[node.Name] = preparedStep{step, reservation, &log}
 	j.nodes[step.Artifact] = node.Name
 	return nil, nil, nil
 }
@@ -440,7 +444,7 @@ func (j *jobs) handOver(ctx context.Context, p preparedStep, jobID string) *Subm
 	}
 	j.ids[step.Artifact] = jobID
 	return &Submitted{Artifact: step.Artifact, Name: step.Name, Identity: step.Identity,
-		Destination: step.Destination, JobID: jobID, DependsOn: j.waitFor(step)}
+		Destination: step.Destination, JobID: jobID, Log: *p.log, DependsOn: j.waitFor(step)}
 }
 
 // jobOptions are the options the job that is to publish at path repeats.
@@ -452,10 +456,10 @@ func jobOptions(root, path string, opts Options) Options {
 	return opts
 }
 
-// writeScript writes the batch job that re-enters restore for one artifact, and returns the path to submit.
+// writeScript writes the batch job that re-enters restore for one artifact, and returns the path to submit and the one the job logs to.
 //   - The job runs `project restore --only`, so the node recomputes the plan and produces that artifact with its build dependencies.
 //   - Nothing about the build is serialized: the lock is the specification.
-func (j *jobs) writeScript(root string, entry *lock.Entry, step Step, opts Options) (string, error) {
+func (j *jobs) writeScript(root string, entry *lock.Entry, step Step, opts Options) (script, log string, err error) {
 
 	// Copied because two project destinations selecting one artifact are two
 	// jobs off one parse, and each fills in its own control settings.
@@ -465,7 +469,7 @@ func (j *jobs) writeScript(root string, entry *lock.Entry, step Step, opts Optio
 		specs = &copied
 	}
 	if model.IsUnparsed(specs) {
-		return "", fmt.Errorf("the recipe has scheduler directives that cannot be read: %w", specs.SpecErr)
+		return "", "", fmt.Errorf("the recipe has scheduler directives that cannot be read: %w", specs.SpecErr)
 	}
 	// The same chain a catalog build resolves: the build defaults, then the
 	// recipe's own directives.
@@ -475,7 +479,7 @@ func (j *jobs) writeScript(root string, entry *lock.Entry, step Step, opts Optio
 	specs.ScriptPath = ""
 	workdir, err := project.WorkDir(root, specs.Control.WorkDir)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	specs.Control.WorkDir = workdir
 	build.SetJobName(specs, entry.Manifest.Name)
@@ -484,8 +488,7 @@ func (j *jobs) writeScript(root string, entry *lock.Entry, step Step, opts Optio
 	}
 	build.SetJobTarget(specs)
 
-	// A destination is part of the job's name so two of them do not write one
-	// log, which OverrideOutput derives from it.
+	// A destination is part of the name, so the logs of two of them can be told apart.
 	jobName := entry.Manifest.Name
 	if step.Destination != "" {
 		jobName += "-" + strings.TrimSuffix(filepath.Base(step.Destination), ".sqf")
@@ -501,11 +504,11 @@ func (j *jobs) writeScript(root string, entry *lock.Entry, step Step, opts Optio
 			{Name: "Project", Value: root},
 		},
 	}
-	scriptPath, err := scheduler.WriteJobScript(j.sched.Kind(), jobSpec, build.LogsDir())
+	scriptPath, err := scheduler.WriteNewJobScript(j.sched.Kind(), jobSpec, build.LogsDir())
 	if err != nil {
-		return "", fmt.Errorf("cannot create the batch script: %w", err)
+		return "", "", fmt.Errorf("cannot create the batch script: %w", err)
 	}
-	return scriptPath, nil
+	return scriptPath, specs.Control.AbsStdout(), nil
 }
 
 // restoreCommand is what the job runs: the same restore, narrowed to one

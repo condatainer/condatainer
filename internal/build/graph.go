@@ -479,7 +479,7 @@ func (bg *BuildGraph) runSchedulerStep() error {
 			return fmt.Errorf("failed to submit job for %s: %w", name, err)
 		}
 		jobs[name] = job
-		node.Script = func() (string, error) { return bg.writeJobScript(obj) }
+		node.Script = func() (string, error) { return bg.writeJobScript(job) }
 		graph.Jobs = append(graph.Jobs, node)
 	}
 
@@ -487,10 +487,12 @@ func (bg *BuildGraph) runSchedulerStep() error {
 		if err != nil {
 			return fmt.Errorf("failed to submit job for %s: %w", node.Name, err)
 		}
+		logs := jobs[node.Name].log
 		jobs[node.Name].submitted(id.String())
 		delete(jobs, node.Name)
 		bg.jobIDs[node.Name] = id.String()
 		log.Info(fmt.Sprintf("Submitted %s as %s job %s", node.Name, bg.scheduler.Kind().Type, id))
+		log.Info("  Log: " + logs)
 		return nil
 	})
 }
@@ -499,6 +501,7 @@ func (bg *BuildGraph) runSchedulerStep() error {
 type buildJob struct {
 	obj  *BuildObject
 	lock BuildLockInfo
+	log  string    // where the job logs, once its script is written
 	hold io.Closer // letting go hands the lock to the job, which the scheduler then answers for
 }
 
@@ -555,7 +558,8 @@ func (bg *BuildGraph) prepareJob(obj *BuildObject) (*buildJob, error) {
 }
 
 // writeJobScript writes the job script of a build and returns its path.
-func (bg *BuildGraph) writeJobScript(obj *BuildObject) (string, error) {
+func (bg *BuildGraph) writeJobScript(job *buildJob) (string, error) {
+	obj := job.obj
 	// Get script specs; when build.always_submit forces submission without directives, synthesize empty specs
 	specs := obj.ScriptSpecs()
 	if specs == nil {
@@ -581,10 +585,11 @@ func (bg *BuildGraph) writeJobScript(obj *BuildObject) (string, error) {
 			{Name: "Build Type", Value: obj.BuildType().String()},
 		},
 	}
-	script, err := scheduler.WriteJobScript(bg.scheduler.Kind(), jobSpec, LogsDir())
+	script, err := scheduler.WriteNewJobScript(bg.scheduler.Kind(), jobSpec, LogsDir())
 	if err != nil {
 		return "", fmt.Errorf("failed to create batch script: %w", err)
 	}
+	job.log = specs.Control.AbsStdout()
 	return script, nil
 }
 

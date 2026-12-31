@@ -64,6 +64,25 @@ func Write(k *model.Kind, h model.Host, job *model.JobSpec, dir string) (string,
 	return submit, nil
 }
 
+// maxNameSuffix is the last -N a job's file name takes before WriteNew fails.
+const maxNameSuffix = 99
+
+// WriteNew is Write under a name of the job's own: job.Name and the time, else that with -2, -3, ..., whichever is free first. job.Name becomes that name.
+//   - A name is taken by creating its script, so two jobs of one name in the same second never share one.
+func WriteNew(k *model.Kind, h model.Host, job *model.JobSpec, dir string, now time.Time) (path string, err error) {
+	base, control := job.Name+now.Format("_20060102_150405"), job.Specs.Control
+	job.Name, job.UniqueName = base, true
+	for i := 2; ; i++ {
+		// Writing a script sets the log paths from the name.
+		job.Specs.Control = control
+		path, err = Write(k, h, job, dir)
+		if !errors.Is(err, os.ErrExist) || i > maxNameSuffix {
+			return path, err
+		}
+		job.Name = fmt.Sprintf("%s-%d", base, i)
+	}
+}
+
 // setLogPaths decides where a job logs, and reports whether an array's tasks log errors to a file of their own.
 //   - An array logs to /dev/null, since each task opens its own log.
 //   - Another job logs to log when the script names no output or the caller overrides it.

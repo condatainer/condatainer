@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
 	"github.com/condatainer/condatainer/internal/scheduler/jobscript"
@@ -204,4 +205,9 @@ func WarnUnusable() {
 //   - Nothing is written when the job is refused.
 func WriteJobScript(k *model.Kind, job *model.JobSpec, dir string) (string, error) {
 	return jobscript.Write(k, hostFor(k), job, dir)
+}
+
+// WriteNewJobScript is WriteJobScript under a name no other job has: job.Name with the time added, which job.Name becomes.
+func WriteNewJobScript(k *model.Kind, job *model.JobSpec, dir string) (string, error) {
+	return jobscript.WriteNew(k, hostFor(k), job, dir, time.Now())
 }

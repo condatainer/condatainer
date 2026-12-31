@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 )
 
 // Graph is a group of jobs known before any of them is submitted. A node comes after the ones it waits for.
@@ -25,6 +28,7 @@ var ErrParentNotSubmitted = errors.New("a job it waits for was not submitted")
 // SubmitGraph submits the jobs of g in order.
 //   - done is called for each node as soon as it is settled, with the ID of its job or why there is none.
 //   - A node that waits for one that was not submitted is not submitted, and gets ErrParentNotSubmitted.
+//   - The script of a refused job is removed. An interrupted submission keeps it, since the scheduler may have taken the job.
 //   - An error from done ends the graph and is returned. The nodes left are not submitted, and done is not called for them.
 func SubmitGraph(ctx context.Context, s Client, g Graph, done func(Node, JobID, error) error) error {
 	ids := make(map[string]string, len(g.Jobs))
@@ -59,5 +63,17 @@ func submitNode(ctx context.Context, s Client, node Node, ids map[string]string)
 	if err != nil {
 		return JobID{}, err
 	}
-	return s.Submit(ctx, script, deps)
+	id, err := s.Submit(ctx, script, deps)
+	if err != nil && ctx.Err() == nil {
+		s.Kind().removeScript(script)
+	}
+	return id, err
+}
+
+// removeScript removes the files of a job. submit is the one that was to be submitted.
+func (k *Kind) removeScript(submit string) {
+	os.Remove(submit) //nolint:errcheck
+	if k.Script.SubmitFile != nil {
+		os.Remove(strings.TrimSuffix(submit, filepath.Ext(submit)) + k.Script.Ext) //nolint:errcheck
+	}
 }

@@ -29,7 +29,7 @@ func (s *chainScheduler) Submit(_ context.Context, script string, deps []model.D
 	if s.refuse != "" && strings.HasPrefix(name, s.refuse) {
 		return model.JobID{}, errors.New("queue closed")
 	}
-	s.calls = append(s.calls, fmt.Sprintf("%s %v", strings.TrimSuffix(name, ".sbatch"), deps))
+	s.calls = append(s.calls, fmt.Sprintf("%s %v", name[:strings.Index(name, "_")], deps))
 	return model.JobID{Job: fmt.Sprint(len(s.calls))}, nil
 }
 

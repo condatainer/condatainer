@@ -46,6 +46,45 @@ func TestEnvListsOfNothing(t *testing.T) {
 	}
 }
 
+// Micromamba would leave the pip packages out of an explicit list.
+func TestEnvExportListsPipPackages(t *testing.T) {
+	if _, err := toolpath.Resolve("micromamba"); err != nil {
+		t.Skipf("micromamba not available: %v", err)
+	}
+	root := t.TempDir()
+	for name, text := range map[string]string{
+		"conda-meta/history":                                         "",
+		"conda-meta/python-3.12-0.json":                              `{"name":"python","version":"3.12","build_string":"0","channel":"conda-forge","subdir":"linux-64","url":"https://x/conda-forge/linux-64/python-3.12-0.conda","sha256":"` + strings.Repeat("ab", 32) + `"}`,
+		"lib/python3.12/site-packages/cowsay-6.1.dist-info/METADATA": "Name: cowsay\nVersion: 6.1\n",
+	} {
+		file := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("CNT_LEVEL", "1")
+	t.Setenv("CNT_CONDA_ROOT", root)
+	link := "https://x/conda-forge/linux-64/python-3.12-0.conda"
+	for flag, want := range map[string]string{
+		"explicit": "@CONDATAINER-EXPLICIT\n" + link + "#" + strings.Repeat("ab", 32) + "\npip cowsay==6.1\n",
+		"no-build": "channels:\n  - conda-forge\ndependencies:\n  - python=3.12\n  - pip:\n      - cowsay==6.1\n",
+	} {
+		var out bytes.Buffer
+		c := &cobra.Command{}
+		c.SetOut(&out)
+		addExportFormatFlags(c)
+		if err := c.Flags().Set(flag, "true"); err != nil {
+			t.Fatal(err)
+		}
+		if err := runEnvExport(c, nil); err != nil || out.String() != want {
+			t.Errorf("--%s: %v, printed %q, want %q", flag, err, out.String(), want)
+		}
+	}
+}
+
 // Help for a micromamba command is printed on the host and for a read-only environment, where the command itself is refused.
 func TestEnvHelpNeedsNoEnvironment(t *testing.T) {
 	t.Setenv("CNT_LEVEL", "")
@@ -80,11 +119,7 @@ func TestEnvFlagsAreMicromambas(t *testing.T) {
 		if !c.DisableFlagParsing {
 			continue
 		}
-		operation := []string{c.Name(), "--help"}
-		if c.Name() == "export" {
-			operation = []string{"env", "export", "--help"}
-		}
-		help, err := exec.Command(mm, operation...).Output()
+		help, err := exec.Command(mm, c.Name(), "--help").Output()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -120,7 +155,7 @@ func TestEnvRefusesAnotherEnvironment(t *testing.T) {
 		{"install", "-yp/x zlib", "--prefix"},
 		{"list", "-n other", "--name"},
 		{"search", "-r /x zlib", "--root-prefix"},
-		{"export", "--relocate-prefix /x", "--relocate-prefix"},
+		{"list", "--relocate-prefix /x", "--relocate-prefix"},
 		{"update", "--rc-file x --all", "--rc-file"},
 		{"clean", "--no-rc", "--no-rc"},
 		{"install", "-cpytorch -y zlib", ""},

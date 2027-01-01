@@ -55,21 +55,55 @@
 - `container.PairedPackages` and `PairedInfo` make that decision and call the right function here. Callers use those.
 - `ReadCondaInfoMerged` treats the two histories as one log, since the `.img`'s is the continuation of the snapshot's.
 
+## Reading an environment without a container
+
+- `overlay export` and the record of a build read the same files with the same code, so they cannot disagree.
+- An image is read without a mount: `debugfs` for an `.img`, `unsquashfs` for a `.sqf`.
+- Only the environment's own Python counts. A folder of an older Python can still hold packages that nothing loads.
+- An `.img` is put on top of its snapshot file by file, with its deletions. Both forms of a deletion count, since the host's overlay driver chooses one.
+- A module gives the lists of its build as they are. Only the build knew the exact file of a pip package.
+  - An `.img` or a frozen environment has just `<name>==<version>` for a package from an index.
+- An overlay from a recipe is refused, also with a Conda environment inside. The list would be only a part of it.
+
 ## The two exports
 
-- A Conda app embeds `explicit.txt` and `environment.yml`, captured from the environment that was installed, not from a second solve.
+- A Conda app embeds `explicit.txt` and `environment.yml`, read from the environment that was installed, not from a second solve.
 - Together they are the artifact's identity and equivalence. `sha256sum` on either reproduces a key by hand.
-- Both are re-emitted, never stored as the tool printed them.
-  - A Micromamba upgrade that reorders or re-spaces output would otherwise move every later key.
-  - Every comparison across that boundary would report a difference with an empty diff.
-  - Sorting is safe. Conda does not depend on explicit-file order.
-- `name:`, `prefix:` and a trailing `#<md5>` are dropped. They describe a local environment or the download, not the packages.
-- The channel set is the export's. Only the order is corrected, into the configured priority.
+- The aim is that two overlays with different packages never share an identity. Building one again is best effort, since a server can drop a package.
+  - An overlay that is pushed or copied keeps the exact files.
+- Both are written from the files of the environment, by one piece of code. `micromamba env export` is not used for them, nor for `overlay export` and `env export`.
+  - It leaves the `pip` packages out of an explicit list, and gives one from Git by its version only.
+  - It prints only the MD5 of a package.
+  - A Micromamba upgrade that reorders or re-spaces its output would move every later key.
+- `name:` and `prefix:` are left out. They describe a local environment, not the packages.
+- The channel set is the one of the packages. Only the order is corrected, into the configured priority.
   - A channel used but not configured, such as a mirror, is appended after the known ones, not dropped.
   - Adding an unused channel to a site's config changes no key.
 - The asymmetry is intended. A build string moves identity but not equivalence. A version moves both.
   - `numpy=1.26.4` built against MKL and OpenBLAS are equivalent, and identity tells them apart for anyone who needs it.
-- pip installs are not supported. A centrally managed overlay does not carry them.
-  - `--explicit` omits pip packages, so the identity ignores them.
-  - A `pip:` sub-list in `environment.yml` is preserved and sorted, and nothing resolves or verifies it.
-  - A restore of the image keeps the pip files, since they are in the payload. Anything rebuilt from the exports may not.
+- The SHA-256 after a Conda link is for the restore. The file name already has the version and the build.
+  - It is written as `#<sha256>`. Micromamba does not check `#sha256=<sha256>`, the form of pip.
+- No login is written: the user and the query of a link are left out, and so is the token of a Conda channel. An overlay can be pushed to a registry.
+
+## Packages from pip
+
+- `explicit.txt` has one `pip <name> @ <link>` line for each. Two overlays that differ only in them would otherwise share an identity.
+- It starts with `@CONDATAINER-EXPLICIT`, so that Conda and Micromamba refuse it. They would leave out the `pip` packages of a list they can read, and report success.
+  - The list in an overlay always starts so, also without `pip` packages. There is one form to hash.
+  - `overlay export -e` writes `@EXPLICIT` when there are no `pip` packages, since any tool can then use the list.
+  - `create -f` and `env install -f` take Conda's own `@EXPLICIT` list too.
+- A package is from pip when its record in `site-packages` is in no `conda-meta` file.
+- That record has no link for a package from an index, so a build sets `PIP_REPORT`, and the exact file comes from there.
+  - pip before 22.2 writes no report. The line is then `<name>==<version>`, or the Git address and commit.
+  - The record decides what is installed, and the report only adds the link. A second pip in the same build can write over the report.
+- `environment.yml` lists a package by its version when the file is on PyPI, and by its link otherwise.
+  - Two Git commits can have one version, and they do not replace each other.
+  - The link alone decides, not how the package was asked for. A restore asks for every package by its link, and must write the same file.
+- A package from a local path has no line that another machine can use.
+  - `create -f` refuses one in the file, and a requirements file too. The build sees only the Conda file, and records it as its source.
+  - One that arrives another way, such as a wheel folder set through `APPTAINERENV_`, leaves the overlay without the two lists and without keys.
+- Micromamba gets the Conda packages as a plain `@EXPLICIT` list, and pip runs after it, in a build and in `env install`.
+  - `--no-deps`, since the list already has every package.
+  - pip checks the SHA-256 in a link, and Micromamba the one after a Conda link.
+  - Micromamba exits with 0 when a person answers "no". pip runs only when the Conda packages of the list are there.
+- A package compiled at the install can differ between machines and keep its identity.

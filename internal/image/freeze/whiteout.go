@@ -22,9 +22,9 @@ import (
 //	                 a replaced directory carries .wh..wh..opq, and often
 //	                 user.fuseoverlayfs.opaque as well
 const (
-	whPrefix       = ".wh."
-	opqMarker      = ".wh..wh..opq"
-	opqXattrSuffix = "overlay.opaque" // of trusted.* and user.*
+	whPrefix       = ext3.WhiteoutPrefix
+	opqMarker      = ext3.OpaqueMarker
+	opqXattrSuffix = ext3.OpaqueXattr
 )
 
 // Convention is the shape of the whiteouts an overlay was found to carry. It is

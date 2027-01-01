@@ -178,39 +178,58 @@ func catExtractFile(bin, sqfPath, filePath string, offset int64) ([]byte, error)
 //   - It is one call, not one per file. Every archive read spawns an unsquashfs process.
 //   - A caller needing several files from one directory extracts it and reads the copies.
 func ExtractDir(sqfPath, dirPath, destDir string, offset int64) error {
-	bin, err := unsquashfsBin()
+	inner := strings.TrimPrefix(dirPath, "/")
+	warning, err := extract(sqfPath, destDir, offset, inner)
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(sqfPath); err != nil {
-		return fmt.Errorf("%w: %s: %w", tool.ErrUnreadable, sqfPath, err)
+	// unsquashfs exits 0 when nothing matched, so the output says what was there.
+	if _, err := os.Stat(filepath.Join(destDir, inner)); err != nil {
+		if warning != nil {
+			return warning
+		}
+		return fmt.Errorf("%w: %s in %s", tool.ErrFileNotFound, dirPath, sqfPath)
 	}
-	inner := strings.TrimPrefix(dirPath, "/")
+	return nil
+}
+
+// ExtractFiles extracts what matches any of patterns, shell patterns of paths in the archive, into destDir. A pattern that matches nothing is no error.
+func ExtractFiles(sqfPath, destDir string, patterns ...string) error {
+	_, err := extract(sqfPath, destDir, 0, patterns...)
+	return err
+}
+
+// extract runs unsquashfs for patterns. warning is its complaint about something it did extract.
+func extract(sqfPath, destDir string, offset int64, patterns ...string) (warning, err error) {
+	bin, err := unsquashfsBin()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := os.Stat(sqfPath); err != nil {
+		return nil, fmt.Errorf("%w: %s: %w", tool.ErrUnreadable, sqfPath, err)
+	}
 
 	// -no-xattrs because the destination is scratch: an unprivileged user cannot
 	// restore security.* attributes, and without this unsquashfs exits non-zero
 	// over a file it extracted perfectly well.
-	args := append(offsetArgs(offset), "-q", "-n", "-no-xattrs", "-d", destDir, sqfPath, inner)
-	cmd := exec.Command(bin, args...)
+	args := append(offsetArgs(offset), "-q", "-n", "-no-xattrs", "-d", destDir, sqfPath)
+	cmd := exec.Command(bin, append(args, patterns...)...)
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	runErr := cmd.Run()
 	if cause := classifyStderr(stderr.String(), sqfPath); cause != nil {
-		return cause
+		return nil, cause
+	}
+	if runErr == nil {
+		return nil, nil
 	}
 	// Exit 2 is a warning about something it did extract. Any other failure may
-	// have left part of the directory out.
+	// have left part of it out.
+	failure := unreadable(sqfPath, runErr, stderr.String())
 	var exit *exec.ExitError
-	if runErr != nil && (!errors.As(runErr, &exit) || exit.ExitCode() != 2) {
-		return unreadable(sqfPath, runErr, stderr.String())
+	if errors.As(runErr, &exit) && exit.ExitCode() == 2 {
+		return failure, nil
 	}
-	// unsquashfs exits 0 when nothing matched, so the output says what was there.
-	if _, err := os.Stat(filepath.Join(destDir, inner)); err != nil {
-		if runErr != nil {
-			return unreadable(sqfPath, runErr, stderr.String())
-		}
-		return fmt.Errorf("%w: %s in %s", tool.ErrFileNotFound, dirPath, sqfPath)
-	}
-	return nil
+	return nil, failure
 }

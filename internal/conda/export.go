@@ -1,114 +1,233 @@
 package conda
 
 import (
+	"errors"
 	"fmt"
+	"regexp"
 	"slices"
-	"sort"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
 )
 
-// The two exports an image embeds, captured from the environment that was
-// actually installed rather than from a second solve.
+// The two lists an image embeds, read from the environment that was actually
+// installed rather than from a second solve.
 const (
 	ExplicitFileName    = "explicit.txt"
 	EnvironmentFileName = "environment.yml"
 )
 
-// IsExplicit reports whether raw is an explicit spec: it holds the @EXPLICIT marker line.
-func IsExplicit(raw []byte) bool {
-	_, marked := scanExplicit(raw)
-	return marked
+const (
+	// condaMarker starts the packages of Conda's own explicit list.
+	condaMarker = "@EXPLICIT"
+	// listMarker starts those of CondaTainer's list, which can have pip packages. Conda and Micromamba refuse the file.
+	listMarker = "@CONDATAINER-EXPLICIT"
+	// pipMark starts the line of a pip package in CondaTainer's list.
+	pipMark = "pip "
+)
+
+var (
+	// pipLine is the line of a pip package: its requirement, name @ link or name==version.
+	pipLine = regexp.MustCompile(`^pip ([A-Za-z0-9][A-Za-z0-9._-]*(?:\[[^\]\s]*\])?(?: @ \S+|==[^\s;]+))$`)
+	// pipChecksum is the SHA-256 in the link of a pip package, with the separator of what follows it.
+	pipChecksum = regexp.MustCompile(`sha256=[0-9a-f]{64}&?`)
+)
+
+// explicitSpec is what an explicit spec lists.
+type explicitSpec struct {
+	conda []string // the link of each Conda package, #<sha256> after it when it is known
+	pip   []string // the requirement of each pip package
 }
 
-// scanExplicit reads the package URLs after the @EXPLICIT marker, and reports whether the marker was there.
-//   - Everything before the marker is generated commentary.
-//   - A comment line is skipped, and a trailing #<md5> is dropped.
-func scanExplicit(raw []byte) (urls []string, marked bool) {
-	for _, line := range strings.Split(string(raw), "\n") {
+// scanExplicit reads the packages after the marker, and returns the marker, or "" when there is none.
+//   - Everything before the marker is generated commentary, and so is a comment line.
+//   - Only CondaTainer's list has pip lines.
+//   - The checksum after a Conda link is dropped.
+func scanExplicit(raw []byte) (spec explicitSpec, marker string) {
+	for line := range strings.Lines(string(raw)) {
 		line = strings.TrimSpace(line)
-		if line == "" {
+		if marker == "" {
+			if line == condaMarker || line == listMarker {
+				marker = line
+			}
 			continue
 		}
-		if !marked {
-			marked = line == "@EXPLICIT"
+		if m := pipLine.FindStringSubmatch(line); m != nil && marker == listMarker {
+			spec.pip = append(spec.pip, m[1])
 			continue
 		}
-		if strings.HasPrefix(line, "#") {
-			continue
-		}
-		if i := strings.IndexByte(line, '#'); i >= 0 {
-			line = strings.TrimSpace(line[:i])
-		}
-		if line != "" {
-			urls = append(urls, line)
+		link, _, _ := strings.Cut(line, "#")
+		if link = strings.TrimSpace(link); link != "" {
+			spec.conda = append(spec.conda, link)
 		}
 	}
-	return urls, marked
+	return spec, marker
 }
 
-// CanonicalExplicit re-emits `micromamba env export --explicit --no-md5` output: the @EXPLICIT marker, then one bare package URL per line, sorted, LF-terminated.
-//   - It is re-emitted, not stored as printed, so a Micromamba upgrade that reorders or re-spaces its output moves no key.
-//   - Sorting is safe. Conda does not depend on explicit-file order, so the result still works as a `micromamba install --file` input.
+// write lists the Conda links, then the pip packages, each part sorted and every line ending in LF.
 //   - `sha256sum explicit.txt` reproduces the identity by hand.
-//   - A trailing #<md5> is dropped. It checksums the download, and the URL already pins channel, subdirectory, name, version and build string.
-func CanonicalExplicit(raw []byte) ([]byte, error) {
-	urls, marked := scanExplicit(raw)
-	if !marked {
-		return nil, fmt.Errorf("conda: export has no @EXPLICIT marker; not an explicit spec")
-	}
-
-	sort.Strings(urls)
+func (s explicitSpec) write() []byte {
+	slices.Sort(s.conda)
+	slices.Sort(s.pip)
 	var sb strings.Builder
-	sb.WriteString("@EXPLICIT\n")
-	for _, u := range urls {
-		sb.WriteString(u)
+	sb.WriteString(listMarker + "\n")
+	for _, link := range s.conda {
+		sb.WriteString(link)
 		sb.WriteByte('\n')
 	}
-	return []byte(sb.String()), nil
-}
-
-// environmentExport is the subset of `micromamba env export --no-builds` output
-// that describes packages rather than where they happened to be installed.
-type environmentExport struct {
-	Channels     []string `yaml:"channels"`
-	Dependencies []any    `yaml:"dependencies"`
-}
-
-// CanonicalEnvironment re-emits `micromamba env export --no-builds` output as a deterministic environment.yml: channels in priority order, dependencies sorted, no name and no prefix.
-//   - name and prefix describe a temporary local environment, so they are dropped.
-//   - Channels are kept. Without them `micromamba create -f` resolves against whatever the next machine has configured, which is not a rebuild.
-//   - The channel set is the export's, never the configuration's. priority supplies only the order, because Micromamba alphabetizes on export.
-//   - A channel absent from priority is appended after the known ones, sorted. Adding an unused channel to a site's config changes no key.
-//   - A pip sub-list is preserved and sorted as exported. Nothing chases it further.
-func CanonicalEnvironment(raw []byte, priority []string) ([]byte, error) {
-	var doc environmentExport
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		return nil, fmt.Errorf("conda: cannot parse environment export: %w", err)
+	for _, requirement := range s.pip {
+		sb.WriteString(pipMark)
+		sb.WriteString(requirement)
+		sb.WriteByte('\n')
 	}
+	return []byte(sb.String())
+}
 
-	var deps, pip []string
-	for _, entry := range doc.Dependencies {
-		switch v := entry.(type) {
-		case string:
-			deps = append(deps, v)
-		case map[string]any:
-			list, ok := v["pip"].([]any)
-			if !ok {
-				continue
-			}
-			for _, item := range list {
-				pip = append(pip, fmt.Sprint(item))
-			}
+// IsExplicit reports whether raw is an explicit spec, Conda's or CondaTainer's: it holds the marker line of one.
+func IsExplicit(raw []byte) bool {
+	_, marker := scanExplicit(raw)
+	return marker != ""
+}
+
+// ForMicromamba returns the Conda packages of CondaTainer's list as Conda's own explicit list, checksums included.
+//   - ok is false for any other file, which Micromamba reads as it is.
+func ForMicromamba(raw []byte) (list []byte, ok bool) {
+	if _, marker := scanExplicit(raw); marker != listMarker {
+		return nil, false
+	}
+	var sb strings.Builder
+	for line := range strings.Lines(string(raw)) {
+		line = strings.TrimSpace(line)
+		if line == listMarker {
+			line = condaMarker
+		}
+		if !pipLine.MatchString(line) {
+			sb.WriteString(line)
+			sb.WriteByte('\n')
 		}
 	}
-	sort.Strings(deps)
-	sort.Strings(pip)
+	return []byte(sb.String()), true
+}
 
+// ForExport returns the list that a person gets: Conda's own explicit list when every package is from Conda, and CondaTainer's list when pip has some.
+func ForExport(raw []byte) []byte {
+	if list, ok := ForMicromamba(raw); ok && len(PipRequirements(raw)) == 0 {
+		return list
+	}
+	return raw
+}
+
+// PipRequirements returns what pip installs for an explicit spec, one requirement for each pip package it lists.
+func PipRequirements(raw []byte) []string {
+	spec, _ := scanExplicit(raw)
+	return spec.pip
+}
+
+// ListsPip reports whether a Conda file, an explicit spec or a YAML file, has packages for pip.
+func ListsPip(raw []byte) bool {
+	return len(PipRequirements(raw)) > 0 || len(pipEntries(raw)) > 0
+}
+
+// pipEntries returns the pip list of a YAML environment file, as pip gets it.
+func pipEntries(raw []byte) []string {
+	var doc struct {
+		Dependencies []any `yaml:"dependencies"`
+	}
+	if yaml.Unmarshal(raw, &doc) != nil {
+		return nil
+	}
+	var entries []string
+	for _, dependency := range doc.Dependencies {
+		group, _ := dependency.(map[string]any)
+		list, _ := group["pip"].([]any)
+		for _, entry := range list {
+			entries = append(entries, strings.TrimSpace(fmt.Sprint(entry)))
+		}
+	}
+	return entries
+}
+
+// WithoutChecksums returns an explicit spec without the checksum of any package. A Git commit stays, since it is part of the address.
+func WithoutChecksums(raw []byte) []byte {
+	spec, _ := scanExplicit(raw)
+	for i, requirement := range spec.pip {
+		spec.pip[i] = strings.TrimSuffix(pipChecksum.ReplaceAllString(requirement, ""), "#")
+	}
+	return spec.write()
+}
+
+// errNoPackages reports a package set with nothing in it, which no list can describe.
+var errNoPackages = errors.New("conda: no packages")
+
+// Explicit writes the canonical explicit.txt of in.
+//   - It is the one writer of that file, for a solve and for an installed environment, since the identity hashes these bytes.
+func (in Installed) Explicit() ([]byte, error) {
+	if len(in.Packages) == 0 {
+		return nil, errNoPackages
+	}
+	var spec explicitSpec
+	for _, pkg := range in.Packages {
+		link := withoutLogin(strings.TrimSpace(pkg.URL))
+		if link == "" {
+			return nil, fmt.Errorf("conda: %s has no URL, so no explicit spec can be written", pkg.Name)
+		}
+		if isSHA256(pkg.SHA256) {
+			link += "#" + pkg.SHA256
+		}
+		spec.conda = append(spec.conda, link)
+	}
+	for _, p := range in.Pip {
+		spec.pip = append(spec.pip, p.Requirement())
+	}
+	return spec.write(), nil
+}
+
+// EnvironmentOptions says what an environment.yml shows of each package. An image embeds the one of the zero value.
+type EnvironmentOptions struct {
+	Builds  bool     // the build string
+	Subdirs bool     // the channel and platform in front
+	Specs   []string // these in place of every Conda package
+}
+
+// Environment writes the environment.yml of in: channels in priority order, dependencies sorted, no name and no prefix.
+//   - Channels are kept. Without them `micromamba create -f` resolves against whatever the next machine has configured, which is not a rebuild.
+//   - The channels are those of the packages, never the configuration's. priority supplies only the order.
+//   - A channel absent from priority is appended after the known ones, sorted. Adding an unused channel to a site's config changes no key.
+func (in Installed) Environment(priority []string, opts EnvironmentOptions) ([]byte, error) {
+	if len(in.Packages) == 0 {
+		return nil, errNoPackages
+	}
+	deps := slices.Clone(opts.Specs)
+	for _, pkg := range in.Packages {
+		if pkg.Name == "" || pkg.Version == "" {
+			return nil, fmt.Errorf("conda: a package is missing its name or version")
+		}
+		if opts.Specs != nil {
+			continue
+		}
+		dep := pkg.Name + "=" + pkg.Version
+		if opts.Builds {
+			dep += "=" + pkg.Build
+		}
+		if opts.Subdirs {
+			dep = channelName(pkg.Channel) + "/" + pkg.Subdir + "::" + dep
+		}
+		deps = append(deps, dep)
+	}
+	var pip []string
+	for _, p := range in.Pip {
+		pip = append(pip, p.dependency())
+	}
+	slices.Sort(deps)
+	slices.Sort(pip)
+
+	known := make([]string, len(priority))
+	for i, ch := range priority {
+		known[i] = channelName(ch)
+	}
 	var sb strings.Builder
 	sb.WriteString("channels:\n")
-	for _, ch := range OrderChannels(doc.Channels, priority) {
+	for _, ch := range OrderChannels(in.Channels(), known) {
 		fmt.Fprintf(&sb, "  - %s\n", ch)
 	}
 	sb.WriteString("dependencies:\n")
@@ -122,6 +241,18 @@ func CanonicalEnvironment(raw []byte, priority []string) ([]byte, error) {
 		}
 	}
 	return []byte(sb.String()), nil
+}
+
+// Channels returns the channels that the packages came from, sorted.
+func (in Installed) Channels() []string {
+	var channels []string
+	for _, pkg := range in.Packages {
+		if channel := channelName(pkg.Channel); channel != "" {
+			channels = append(channels, channel)
+		}
+	}
+	slices.Sort(channels)
+	return slices.Compact(channels)
 }
 
 // OrderChannels returns the exported channels in the configured priority order.
@@ -150,14 +281,16 @@ func OrderChannels(exported, priority []string) []string {
 	return append(out, rest...)
 }
 
-// Package is one resolved package, as `micromamba create --dry-run --json`
-// reports it. It is the smallest description from which both canonical exports
-// can be written.
+// Package is one Conda package, as `micromamba create --dry-run --json` and the
+// files of conda-meta describe it.
 type Package struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
+	Build   string `json:"build_string"`
 	URL     string `json:"url"`
 	Channel string `json:"channel"`
+	Subdir  string `json:"subdir"`
+	SHA256  string `json:"sha256"`
 }
 
 // DryRun is the subset of `micromamba create --dry-run --json` that describes
@@ -179,80 +312,20 @@ func (d DryRun) Resolved() []Package {
 	return d.Actions.Fetch
 }
 
-// ExplicitFrom writes the canonical explicit.txt for a resolved package set.
-//
-// It produces the same bytes CanonicalExplicit produces for the same packages,
-// and must stay the only other way to write that file: the identity hashes these
-// bytes, so a second spelling that drifts would give one artifact two identities
-// — one predicted before the build, one recorded by it.
-func ExplicitFrom(packages []Package) ([]byte, error) {
-	urls := make([]string, 0, len(packages))
-	for _, pkg := range packages {
-		url := strings.TrimSpace(pkg.URL)
-		if url == "" {
-			return nil, fmt.Errorf("conda: %s has no URL, so no explicit spec can be written", pkg.Name)
-		}
-		urls = append(urls, url)
-	}
-	if len(urls) == 0 {
-		return nil, fmt.Errorf("conda: no packages resolved")
-	}
-	// Rebuilt through the same canonicalizer the export path uses, rather than
-	// formatted here: sorting and framing then have one implementation.
-	return CanonicalExplicit([]byte("@EXPLICIT\n" + strings.Join(urls, "\n") + "\n"))
-}
+// condaHosts are the sites whose channels are named without the site.
+var condaHosts = []string{"https://conda.anaconda.org/", "https://repo.anaconda.com/"}
 
-// EnvironmentFrom writes the canonical environment.yml for a resolved package
-// set, with channels ordered by priority. See ExplicitFrom on why this shares
-// CanonicalEnvironment rather than formatting the file itself.
-func EnvironmentFrom(packages []Package, priority []string) ([]byte, error) {
-	var (
-		channels []string
-		deps     []string
-	)
-	for _, pkg := range packages {
-		if pkg.Name == "" || pkg.Version == "" {
-			return nil, fmt.Errorf("conda: a resolved package is missing its name or version")
-		}
-		deps = append(deps, pkg.Name+"="+pkg.Version)
-		if channel := channelName(pkg.Channel); channel != "" && !slices.Contains(channels, channel) {
-			channels = append(channels, channel)
-		}
-	}
-	if len(deps) == 0 {
-		return nil, fmt.Errorf("conda: no packages resolved")
-	}
-	doc := environmentExport{Channels: channels, Dependencies: make([]any, len(deps))}
-	for i, dep := range deps {
-		doc.Dependencies[i] = dep
-	}
-	raw, err := yaml.Marshal(doc)
-	if err != nil {
-		return nil, fmt.Errorf("conda: cannot assemble environment export: %w", err)
-	}
-	return CanonicalEnvironment(raw, priority)
-}
-
-// channelName reduces a channel as the solver reports it to the name an export
-// carries. A dry run may give a full URL or append the subdirectory; an export
-// names the channel alone, and the two have to agree or the key moves.
+// channelName is a channel as a list names it, without a login, whether it was written as a name or a link.
+//   - A channel of another site keeps its link, which is the only way to reach it.
+//   - conda-forge/linux-64 and conda-forge/noarch are one channel, so the platform is dropped.
 func channelName(channel string) string {
-	channel = strings.TrimSpace(channel)
-	if channel == "" {
-		return ""
+	channel = withoutLogin(strings.TrimSuffix(strings.TrimSpace(channel), "/") + "/")
+	for _, host := range condaHosts {
+		channel = strings.TrimPrefix(channel, host)
 	}
-	if i := strings.Index(channel, "://"); i >= 0 {
-		channel = channel[i+3:]
-		if j := strings.IndexByte(channel, '/'); j >= 0 {
-			channel = channel[j+1:]
-		}
-	}
-	channel = strings.TrimSuffix(channel, "/")
-	// Trailing subdir: conda-forge/linux-64 and conda-forge/noarch are one channel.
-	if i := strings.LastIndexByte(channel, '/'); i >= 0 {
-		if last := channel[i+1:]; last == "noarch" || strings.Contains(last, "-") {
-			channel = channel[:i]
-		}
-	}
-	return channel
+	channel = strings.Trim(channel, "/")
+	return condaSubdir.ReplaceAllString(channel, "")
 }
+
+// condaSubdir is the platform at the end of a channel's link.
+var condaSubdir = regexp.MustCompile(`/(?:noarch|(?:linux|osx|win|freebsd|emscripten|wasi)-[a-z0-9_]+)$`)

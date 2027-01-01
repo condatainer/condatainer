@@ -81,8 +81,7 @@ func IsOverlay(path string) bool {
 
 // IsCondaFile reports whether path is a Conda environment input file:
 // a YAML environment file (.yaml/.yml) or an explicit/spec text file (.txt,
-// e.g. the @EXPLICIT output of `export -e`). All are accepted by
-// `micromamba create -f`.
+// e.g. the output of `export -e`).
 func IsCondaFile(path string) bool {
 	ext := strings.ToLower(filepath.Ext(path))
 	return ext == ".yaml" || ext == ".yml" || ext == ".txt"

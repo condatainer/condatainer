@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	osexec "os/exec"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -121,7 +123,7 @@ func (b *BuildObject) buildConda(ctx context.Context) error {
 // buildInstallCmd returns the micromamba install command string and any extra bind paths.
 // Handles three modes: YAML or spec file, package list, and single package.
 func (b *BuildObject) buildInstallCmd() (cmd string, extraBindPaths []string, err error) {
-	return b.buildCreateCmd("/cnt/" + b.spec.Image.Name)
+	return b.buildCreateCmd("/cnt/"+b.spec.Image.Name, b.ws.TmpDir)
 }
 
 // micromambaEnv confines micromamba to the build's scratch, whatever the
@@ -157,9 +159,9 @@ func micromambaCmd() (string, error) {
 //   - The prefix is a parameter so a dry-run solve can name a throwaway one. It only
 //     changes what must be mounted.
 //   - --no-rc keeps the solve reproducible: no rc file changes the build.
-//   - A spec file is bound alone, read-only.
+//   - A spec file is bound alone, read-only. CondaTainer's own list is written into scratch as a Conda list first.
 //   - The command runs under a shell, so each value is one word of it.
-func (b *BuildObject) buildCreateCmd(prefix string) (cmd string, extraBindPaths []string, err error) {
+func (b *BuildObject) buildCreateCmd(prefix, scratch string) (cmd string, extraBindPaths []string, err error) {
 	if _, err := micromambaCmd(); err != nil {
 		return "", nil, err
 	}
@@ -183,6 +185,14 @@ func (b *BuildObject) buildCreateCmd(prefix string) (cmd string, extraBindPaths 
 		if err != nil {
 			return "", nil, fmt.Errorf("failed to get absolute path for %s: %w", b.buildSource, err)
 		}
+		if file := b.spec.Source.Conda.File; file != nil {
+			if list, ok := conda.ForMicromamba(file.Data); ok {
+				absFilePath = filepath.Join(scratch, condaListName)
+				if err := writeScratchFile(absFilePath, list); err != nil {
+					return "", nil, err
+				}
+			}
+		}
 		extraBindPaths = []string{readOnlyBind(absFilePath)}
 		args = append(args, "-f", absFilePath)
 	default:
@@ -192,62 +202,90 @@ func (b *BuildObject) buildCreateCmd(prefix string) (cmd string, extraBindPaths 
 	return utils.ShellWords(args), extraBindPaths, nil
 }
 
-// captureCondaExports records what was installed, from the environment itself rather than a second solve: explicit.txt pins exact package URLs and environment.yml pins names and versions.
+// captureCondaExports records what was installed, read from the environment itself rather than a second solve: explicit.txt pins the exact files and environment.yml pins names and versions.
 //   - They are the Conda app's identity and equivalence.
 //   - A failure is a warning, not a build failure: an hour of solving is worth more than the records, and an image without them is recorded as unrecorded.
 func (b *BuildObject) captureCondaExports(ctx context.Context) {
-	log := logging.FromContext(ctx)
-
-	raw, err := b.condaExport(ctx, "--explicit", "--no-md5")
-	if err == nil {
-		var explicit []byte
-		if explicit, err = conda.CanonicalExplicit(raw); err == nil {
-			b.embedSource(SourceFile{Name: conda.ExplicitFileName, Data: explicit})
-		}
-	}
+	explicit, environment, err := b.condaExports()
 	if err != nil {
-		log.Warn("Could not record the installed package set", "name", b.spec.Image.Name, "err", err)
+		logging.FromContext(ctx).Warn("Could not record the installed packages", "name", b.spec.Image.Name, "err", err)
+		return
 	}
-
-	raw, err = b.condaExport(ctx, "--no-builds")
-	if err == nil {
-		var channels []string
-		if b.spec.Source.Conda != nil {
-			channels = b.spec.Source.Conda.Channels
-		}
-		var environment []byte
-		if environment, err = conda.CanonicalEnvironment(raw, channels); err == nil {
-			b.embedSource(SourceFile{Name: conda.EnvironmentFileName, Data: environment})
-		}
-	}
-	if err != nil {
-		log.Warn("Could not record the installed environment", "name", b.spec.Image.Name, "err", err)
-	}
+	b.embedSource(SourceFile{Name: conda.ExplicitFileName, Data: explicit})
+	b.embedSource(SourceFile{Name: conda.EnvironmentFileName, Data: environment})
 }
 
-// condaExport runs `micromamba env export` against the installed prefix and
-// returns its stdout, directly on the host.
-func (b *BuildObject) condaExport(ctx context.Context, args ...string) ([]byte, error) {
-	mmCmd, err := micromambaCmd()
+// condaExports reads the installed prefix and writes the two lists of it.
+//   - A package that pip took from a path of this machine cannot be listed, since nobody else has the file.
+func (b *BuildObject) condaExports() (explicit, environment []byte, err error) {
+	// pip before 22.2 writes no report, and neither does a build without pip packages.
+	report, err := os.ReadFile(filepath.Join(b.ws.TmpDir, pipReportName))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, err
+	}
+	installed, err := conda.ReadInstalled(os.DirFS(filepath.Join(b.ws.CntDir, b.spec.Image.Name)), report)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-
-	prefix := filepath.Join(b.ws.CntDir, b.spec.Image.Name)
-	cmdArgs := append([]string{"env", "export", "-p", prefix}, args...)
-	var out bytes.Buffer
-	cmd := osexec.CommandContext(ctx, mmCmd, cmdArgs...)
-	cmd.Stdout = &out
-	if err := cmd.Run(); err != nil {
-		return nil, err
+	if local := installed.LocalPip(); len(local) > 0 {
+		return nil, nil, fmt.Errorf("pip installed %s from a local path", strings.Join(local, ", "))
 	}
-	return out.Bytes(), nil
+	if explicit, err = installed.Explicit(); err != nil {
+		return nil, nil, err
+	}
+	environment, err = installed.Environment(b.spec.Source.Conda.Channels, conda.EnvironmentOptions{})
+	return explicit, environment, err
 }
+
+// buildPipCmd returns the command that installs the pip packages of an explicit spec, or "" when the build has none.
+//   - Micromamba gets only the Conda packages of the list, and pip runs once it is done.
+//   - It writes the requirements into the scratch, where the container reads them.
+func (b *BuildObject) buildPipCmd() (string, error) {
+	file := b.spec.Source.Conda.File
+	if file == nil {
+		return "", nil
+	}
+	requirements := conda.PipRequirements(file.Data)
+	if len(requirements) == 0 {
+		return "", nil
+	}
+	list := []byte(strings.Join(requirements, "\n") + "\n")
+	if err := writeScratchFile(filepath.Join(b.ws.TmpDir, pipListName), list); err != nil {
+		return "", err
+	}
+	args := append([]string{MicromambaBin}, conda.PipCommand("/cnt/"+b.spec.Image.Name, ScratchPath+"/"+pipListName)...)
+	if utils.QuietMode {
+		args = append(args, "-q")
+	}
+	return utils.ShellWords(args), nil
+}
+
+func writeScratchFile(path string, data []byte) error {
+	file, err := utils.CreateFileWritable(path)
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(data)
+	return errors.Join(err, file.Close())
+}
+
+// condaListName is the file in the scratch that lists what Micromamba installs for CondaTainer's own list.
+const condaListName = "conda-packages.txt"
+
+// pipListName is the file in the build's scratch that lists what pip installs for an explicit spec.
+const pipListName = "pip-packages.txt"
+
+// pipReportName is the file in the build's scratch where pip writes what it installed.
+const pipReportName = "pip-report.json"
 
 // condaInstallExecOpts constructs exec.Options for the micromamba run. Installs
 // only — the run never sees the output path or binds the images directory.
 func (b *BuildObject) condaInstallExecOpts() (exec.Options, error) {
 	installCmd, extraBindPaths, err := b.buildInstallCmd()
+	if err != nil {
+		return exec.Options{}, err
+	}
+	pipCmd, err := b.buildPipCmd()
 	if err != nil {
 		return exec.Options{}, err
 	}
@@ -266,14 +304,17 @@ set -e
 mkdir -p $TMPDIR
 %[1]s "Creating conda environment in image..."
 %[2]s
+%[3]s
 
 if [ -z "$(ls -A /cnt 2>/dev/null)" ]; then
     %[1]s "Conda environment is empty, nothing to pack."
     exit 1
 fi
-`, echoPrefix, installCmd)
+`, echoPrefix, installCmd, pipCmd)
 
-	return b.condaExecOpts(bashScript, extraBindPaths)
+	opts, err := b.condaExecOpts(bashScript, extraBindPaths)
+	opts.EnvSettings = append(opts.EnvSettings, "PIP_REPORT="+ScratchPath+"/"+pipReportName)
+	return opts, err
 }
 
 // condaExecOpts sites a micromamba run against this build's payload, bound from host directories. installConda is its only caller; solveConda builds its own Options, since a dry-run solve mounts no payload.
@@ -337,22 +378,33 @@ func (b *BuildObject) installConda(ctx context.Context) error {
 }
 
 // predictCondaIdentity derives the identity this Conda build will produce, by solving without installing.
-//   - Identity hashes the canonical explicit.txt, whose whole content is the resolved package URLs, and `micromamba create --dry-run --json` reports exactly those.
-//   - Both files go through conda.ExplicitFrom and conda.EnvironmentFrom, the canonicalizers captureCondaExports also uses, so one artifact cannot have two identities.
+//   - Identity hashes the canonical explicit.txt, whose content is the link and SHA-256 of each package, and `micromamba create --dry-run --json` reports exactly those.
+//   - Both files are written by conda.Installed, which captureCondaExports also uses, so one artifact cannot have two identities.
+//   - What pip would install is not in the solve, and a list without SHA-256 gives a solve without them. Neither has a prediction.
 func (b *BuildObject) predictCondaIdentity(ctx context.Context) (meta.KeyRef, error) {
+	if file := b.spec.Source.Conda.File; file != nil && conda.ListsPip(file.Data) {
+		return meta.KeyRef{}, fmt.Errorf("%w: %s lists pip packages", ErrNoPrediction, file.Name)
+	}
 	packages, err := b.solveConda(ctx)
 	if err != nil {
 		return meta.KeyRef{}, fmt.Errorf("%w: %v", ErrNoPrediction, err)
 	}
-	explicit, err := conda.ExplicitFrom(packages)
+	return b.solvedIdentity(packages)
+}
+
+// solvedIdentity is the identity of a build that installs exactly packages.
+func (b *BuildObject) solvedIdentity(packages []conda.Package) (meta.KeyRef, error) {
+	for _, pkg := range packages {
+		if pkg.SHA256 == "" {
+			return meta.KeyRef{}, fmt.Errorf("%w: the solve gives no SHA-256 for %s", ErrNoPrediction, pkg.Name)
+		}
+	}
+	solved := conda.Installed{Packages: packages}
+	explicit, err := solved.Explicit()
 	if err != nil {
 		return meta.KeyRef{}, fmt.Errorf("%w: %v", ErrNoPrediction, err)
 	}
-	var channels []string
-	if b.spec.Source.Conda != nil {
-		channels = b.spec.Source.Conda.Channels
-	}
-	environment, err := conda.EnvironmentFrom(packages, channels)
+	environment, err := solved.Environment(b.spec.Source.Conda.Channels, conda.EnvironmentOptions{})
 	if err != nil {
 		return meta.KeyRef{}, fmt.Errorf("%w: %v", ErrNoPrediction, err)
 	}
@@ -387,7 +439,12 @@ func (b *BuildObject) solveConda(ctx context.Context) ([]conda.Package, error) {
 	if err := ensureWorkspaceRoot(b); err != nil {
 		return nil, err
 	}
-	cmd, extraBindPaths, err := b.buildCreateCmd(ScratchPath + "/solve")
+	scratch, err := os.MkdirTemp(b.ws.Root, "solve-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(scratch) //nolint:errcheck
+	cmd, extraBindPaths, err := b.buildCreateCmd(ScratchPath+"/solve", scratch)
 	if err != nil {
 		return nil, err
 	}

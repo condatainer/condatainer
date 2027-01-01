@@ -14,6 +14,7 @@ So every overlay carries two keys, and each answers one question.
 - Identity is strict. Two overlays with one identity were built from the same inputs.
 - Equivalence is a judgment about the recipe. It leaves out what changes between builds and does not change what the overlay does.
 - A project accepts an equivalent build by default, and can be set to accept the identical one alone.
+- Building the same overlay again is best effort, since a server can drop a package or a file. An overlay that is pushed or copied keeps the exact files.
 
 ## What a key is
 
@@ -27,7 +28,7 @@ A key is a **scheme** and a **digest**, written `scheme@sha256:…`. The scheme 
 | frozen environment | payload tree | the same |
 
 - A build type has one fixed pair, and an overlay records which one it used.
-- A Conda key is the stored export as it is. The identity is the exact package URLs, and the equivalence is the packages as requested.
+- A Conda key is the stored export as it is: an extended `explicit.txt` for the identity, and `environment.yml` for the equivalence. The extended list starts with `@CONDATAINER-EXPLICIT`, and has a `pip` line for each package from `pip`.
 - A frozen environment has no recipe. Its one key is a digest of the files in it.
 - Every key is worked out from what the overlay carries, so anyone can check it and nothing is taken on trust.
 
@@ -54,6 +55,28 @@ A key is a **scheme** and a **digest**, written `scheme@sha256:…`. The scheme 
   - Any other app was only used to build it, and does not count.
 - Only a data recipe has dependencies. An app and an OS are self-contained.
 - A dependency with no recorded key is marked `unrecorded`, and the overlay says its provenance is incomplete.
+
+## What goes into a Conda overlay's keys
+
+Both files are written from what was installed, and not from what was asked for. Every package counts, also one that came as a dependency.
+
+| Input | Identity | Equivalence |
+|---|---|---|
+| a Conda package's version | yes | yes |
+| its build, such as MKL or OpenBLAS | yes | no |
+| its SHA-256 | yes | no |
+| the channels | yes, in each URL | yes |
+| a `pip` package from PyPI | its exact file and SHA-256 | its version |
+| a `pip` package from Git or a link | its address and commit | the same |
+
+- **`explicit.txt` is also what a restore installs.** CondaTainer gives the Conda packages to Micromamba as a plain Conda list, and the others to `pip`.
+- **Conda and Micromamba refuse the extended list.** As comments in a plain Conda list, the `pip` packages would be left out without a word. Another tool takes `environment.yml`.
+- **An export without `pip` packages is a plain Conda list.** It starts with `@EXPLICIT`, so any tool can read it. The list in the overlay always has the extended form, so the checksum of such an export is not the identity.
+- **The SHA-256 is for the restore.** The file name already tells two builds apart, and the checksum makes a restore refuse a file that was replaced.
+- **Two Git commits are never equivalent.** They can have one version and different code.
+- **A login never enters a key.** The user in a link and the token of a channel are left out, since an overlay can be published.
+- **A package from a local path has no line that another machine can use.** `create` refuses it, and an overlay that has one anyway gets no keys.
+- **The keys do not see everything.** A `pip` package that is compiled at the install can differ between machines and keep its identity. An old `pip` reports no file, so only the version counts.
 
 ## Architecture
 
@@ -88,7 +111,7 @@ An image is `noarch` when every `#INPUT:` line is `noarch` and the script does n
 
 - A new input to a key needs a new scheme, since an older client would ignore it and derive another key. Until the announce, a scheme changes in place.
 - Provenance never enters a key: the source collection, the date, the tool versions and the place a file came from.
-- A change to a key gives every overlay of that scheme a new identity. Each is rebuilt, and a project lock that pins one is locked again.
+- A change to a key gives every overlay of that scheme a new identity. So does a `data` overlay that is built again with one. A project that pins an older build still runs with it, but cannot build it again: a new one is made with `create`, and pinned with `project pin`.
 - There is no repack. A `data` overlay records its dependencies' identities, so a rebuild goes dependencies first.
 
 ## Open

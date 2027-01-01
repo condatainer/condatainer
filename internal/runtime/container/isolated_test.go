@@ -44,6 +44,29 @@ func TestSetupIsolatedBindsOnlyWhatIsGiven(t *testing.T) {
 	}
 }
 
+// A wheel folder of the host is not in a build, and its link would be recorded. An index is an address, which a build needs.
+func TestSetupIsolatedDropsThePipOptionsOfTheHost(t *testing.T) {
+	isolated, err := Setup(SetupConfig{Isolated: true, Workdir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]bool{
+		"PIP_FIND_LINKS": true, "PIP_CONFIG_FILE": true, "PIP_TARGET": true,
+		"PIP_INDEX_URL": false, "PIP_EXTRA_INDEX_URL": false,
+	} {
+		if got := slices.Contains(isolated.UnsetEnv, name); got != want {
+			t.Errorf("%s removed from a build: %v, want %v", name, got, want)
+		}
+	}
+	shared, err := Setup(SetupConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(shared.UnsetEnv, "PIP_FIND_LINKS") {
+		t.Error("a launch that is not isolated lost the user's PIP_FIND_LINKS")
+	}
+}
+
 func TestSetupSharedLaunchKeepsCredentialVariables(t *testing.T) {
 	t.Setenv("CNT_TEST_TOKEN", "x")
 	res, err := Setup(SetupConfig{})

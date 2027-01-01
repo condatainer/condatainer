@@ -67,6 +67,8 @@ Root selection has already run, so ordering never decides which overlay becomes 
   - They would point at files absent from the container.
   - Only the inherited environment is cleaned. Variables set by shell startup files inside the container stay.
   - `HOME`, `TMPDIR` and proxy variables are kept.
+  - A build also loses the pip options that name a host path or another target. A wheel from a local folder would be recorded with a link that no other machine has.
+  - `PIP_INDEX_URL` and `PIP_EXTRA_INDEX_URL` are kept. A site without internet needs its own index.
 - A launch sets what a condatainer inside reads as its own variables, not only as inherited ones (`KeptHostEnv`). `--cleanenv` and `--containall` clear the inherited ones only.
   - Without the job's variables, a condatainer inside does not know that it is in a job, which scheduler runs it, or its size.
   - Without `TMPDIR` and the scheduler's own, programs write to `/tmp`. Where that is a tmpfs, it uses the job's memory.

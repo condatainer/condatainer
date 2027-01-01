@@ -166,7 +166,7 @@ func Setup(cfg SetupConfig) (*SetupResult, error) {
 	unsetEnv := slices.Concat(hostEnvUnset, noEvalEnv)
 	if cfg.Isolated {
 		apptainerFlags = append(apptainerFlags, "--contain", "--workdir", cfg.Workdir)
-		unsetEnv = append(unsetEnv, CredentialEnv(os.Environ())...)
+		unsetEnv = slices.Concat(unsetEnv, isolatedEnvUnset, CredentialEnv(os.Environ()))
 	} else {
 		apptainerFlags = append(apptainerFlags, replacedHomeFlags(cfg.ApptainerFlags)...)
 	}

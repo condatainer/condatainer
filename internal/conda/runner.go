@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -81,9 +82,25 @@ func (e *Environment) Run(ctx context.Context, streams IO, command ...string) er
 	return err
 }
 
-// Install lets Micromamba initialize a missing root or modify an existing one.
+// Install lets Micromamba initialize a missing root or modify an existing one, then installs the pip packages of an explicit spec.
 //   - The channels of the first install are saved for later ones, unless it is a dry run.
 func (e *Environment) Install(ctx context.Context, args []string, streams IO) error {
+	dir, err := os.MkdirTemp("", "conda-packages-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir) //nolint:errcheck
+	condaArgs, err := micromambaArgs(args, dir)
+	if err != nil {
+		return err
+	}
+	if err := e.installConda(ctx, condaArgs, streams); err != nil {
+		return err
+	}
+	return e.installPip(ctx, args, streams)
+}
+
+func (e *Environment) installConda(ctx context.Context, args []string, streams IO) error {
 	if _, err := os.Stat(e.CondarcPath); err == nil {
 		command := append([]string{"install"}, args...)
 		return e.Run(ctx, streams, command...)
@@ -106,41 +123,122 @@ func (e *Environment) Install(ctx context.Context, args []string, streams IO) er
 	return WriteChannels(e.CondarcPath, channels)
 }
 
-// projectChannels derives the persistent project configuration without changing the arguments passed to Micromamba.
-//   - A YAML environment file owns its channel list; otherwise explicit CLI channels are saved.
-//   - The defaults match the original mm-create policy.
-func projectChannels(args, defaultChannels []string) []string {
-	var cliChannels []string
-	var environmentFile string
+// installPip installs the pip packages that the explicit specs among args list.
+//   - Nothing is installed when a Conda package of the list is missing: Micromamba exits with 0 after a "no" at its question, and after a dry run.
+func (e *Environment) installPip(ctx context.Context, args []string, streams IO) error {
+	_, files := readInstallArgs(args)
+	var requirements []string
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			continue // a link, which only Micromamba reads
+		}
+		spec, _ := scanExplicit(data)
+		if len(spec.pip) > 0 && !e.has(spec.conda) {
+			return nil
+		}
+		requirements = append(requirements, spec.pip...)
+	}
+	if len(requirements) == 0 || slices.Contains(args, "--dry-run") || slices.Contains(args, "--download-only") {
+		return nil
+	}
+
+	list, err := os.CreateTemp("", "pip-packages-*.txt")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(list.Name()) //nolint:errcheck
+	_, err = list.WriteString(strings.Join(requirements, "\n") + "\n")
+	if err := errors.Join(err, list.Close()); err != nil {
+		return err
+	}
+	return e.Run(ctx, streams, PipCommand(e.Root, list.Name())...)
+}
+
+// has reports whether the environment has the package of every link.
+func (e *Environment) has(links []string) bool {
+	for _, link := range links {
+		name := strings.TrimSuffix(strings.TrimSuffix(path.Base(link), ".conda"), ".tar.bz2")
+		if _, err := os.Stat(filepath.Join(e.Root, "conda-meta", name+".json")); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// PipCommand is the Micromamba command that installs exactly the requirements in the file list into prefix.
+//   - It runs in the activated environment, as the pip of a YAML file does, so a package is compiled with the same tools.
+func PipCommand(prefix, list string) []string {
+	return []string{"run", "-p", prefix, "python", "-m", "pip", "install", "--no-deps", "--no-input", "-r", list}
+}
+
+// micromambaArgs returns args with each of CondaTainer's lists replaced by a Conda list in dir, which Micromamba can read.
+func micromambaArgs(args []string, dir string) ([]string, error) {
+	args = slices.Clone(args)
+	_, files := readInstallArgs(args)
+	for n, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			continue // a link, which only Micromamba reads
+		}
+		list, ok := ForMicromamba(data)
+		if !ok {
+			continue
+		}
+		target := filepath.Join(dir, fmt.Sprintf("%d.txt", n))
+		if err := os.WriteFile(target, list, 0o600); err != nil {
+			return nil, err
+		}
+		for i, arg := range args {
+			switch {
+			case arg == file && i > 0 && (args[i-1] == "-f" || args[i-1] == "--file"):
+				args[i] = target
+			case arg == "--file="+file, arg == "-f="+file, arg == "-f"+file:
+				args[i] = "--file=" + target
+			}
+		}
+	}
+	return args, nil
+}
+
+// readInstallArgs returns the channels and the files that the arguments of an install name.
+func readInstallArgs(args []string) (channels, files []string) {
 	for i := 0; i < len(args); i++ {
 		switch {
 		case args[i] == "-c" || args[i] == "--channel":
 			if i+1 < len(args) {
 				i++
-				cliChannels = append(cliChannels, args[i])
+				channels = append(channels, args[i])
 			}
 		case strings.HasPrefix(args[i], "--channel="):
-			cliChannels = append(cliChannels, strings.TrimPrefix(args[i], "--channel="))
+			channels = append(channels, strings.TrimPrefix(args[i], "--channel="))
 		case strings.HasPrefix(args[i], "-c="):
-			cliChannels = append(cliChannels, strings.TrimPrefix(args[i], "-c="))
+			channels = append(channels, strings.TrimPrefix(args[i], "-c="))
 		case strings.HasPrefix(args[i], "-c"):
-			cliChannels = append(cliChannels, strings.TrimPrefix(args[i], "-c"))
+			channels = append(channels, strings.TrimPrefix(args[i], "-c"))
 		case args[i] == "-f" || args[i] == "--file":
 			if i+1 < len(args) {
 				i++
-				environmentFile = args[i]
+				files = append(files, args[i])
 			}
 		case strings.HasPrefix(args[i], "--file="):
-			environmentFile = strings.TrimPrefix(args[i], "--file=")
+			files = append(files, strings.TrimPrefix(args[i], "--file="))
 		case strings.HasPrefix(args[i], "-f="):
-			environmentFile = strings.TrimPrefix(args[i], "-f=")
+			files = append(files, strings.TrimPrefix(args[i], "-f="))
 		case strings.HasPrefix(args[i], "-f"):
-			environmentFile = strings.TrimPrefix(args[i], "-f")
+			files = append(files, strings.TrimPrefix(args[i], "-f"))
 		}
 	}
+	return channels, files
+}
 
-	if environmentFile != "" {
-		if data, err := os.ReadFile(environmentFile); err == nil {
+// projectChannels derives the persistent project configuration without changing the arguments passed to Micromamba.
+//   - A YAML environment file owns its channel list; otherwise explicit CLI channels are saved.
+//   - The defaults match the original mm-create policy.
+func projectChannels(args, defaultChannels []string) []string {
+	cliChannels, files := readInstallArgs(args)
+	if len(files) > 0 {
+		if data, err := os.ReadFile(files[len(files)-1]); err == nil {
 			var spec struct {
 				Channels []string `yaml:"channels"`
 			}

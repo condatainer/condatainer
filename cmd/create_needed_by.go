@@ -390,7 +390,7 @@ func neededFileSource(overlay string) (source, reason string) {
 	}
 	reason = "no source file (.yml, .yaml, .txt, .def or .sh) beside it"
 	if txt := strings.TrimSuffix(overlay, filepath.Ext(overlay)) + ".txt"; utils.FileExists(txt) {
-		reason += fmt.Sprintf("; %s has no @EXPLICIT line", filepath.Base(txt))
+		reason += fmt.Sprintf("; %s is not an explicit list", filepath.Base(txt))
 	}
 	return "", reason
 }

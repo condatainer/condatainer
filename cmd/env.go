@@ -65,11 +65,16 @@ func init() {
 	listCmd.Flags().BoolP("full-name", "f", false, "Match the whole package name")
 	listCmd.Flags().Bool("json", false, "Print the list as JSON")
 
-	exportCmd := newMicromambaCommand("export [flags]", "Print the environment specification", needsEnv, runEnvRead("env", "export"))
+	exportCmd := envStructuredCommand("export [flags]", "Print the package list of the environment", needsEnv, cobra.NoArgs, runEnvExport)
+	exportCmd.Long += `
+
+- The list has the packages from Conda and from pip.
+- With packages from pip, the explicit list (-e) is only for condatainer.
+  Give conda and micromamba the environment.yml.`
 	exportCmd.Example = `  condatainer env export > environment.yml
-  condatainer env export --from-history`
-	exportCmd.Flags().Bool("from-history", false, "List only the packages you asked for, not what they need")
-	exportCmd.Flags().Bool("no-build", false, "Leave out the build strings")
+  condatainer env export --from-history
+  condatainer env export -e > packages.txt`
+	addExportFormatFlags(exportCmd)
 
 	// Search needs a writable overlay so its repodata cache lands in the overlay's own pkgs.
 	searchCmd := newMicromambaCommand("search [flags] <package>", "Search the channels for a package", needsWritableEnv, runEnvMutation("search"))
@@ -271,6 +276,25 @@ func runEnvRead(operation ...string) envRunFunc {
 		commandArgs = append(commandArgs, args...)
 		return env.Run(cmd.Context(), envIO(cmd), commandArgs...)
 	}
+}
+
+// runEnvExport prints the list of the mounted environment, as overlay export writes it from the image.
+func runEnvExport(cmd *cobra.Command, _ []string) error {
+	env, err := condapkg.ResolveEnvironment(false)
+	if err != nil {
+		return err
+	}
+	record, err := condapkg.ReadEnvironment(os.DirFS(env.Root))
+	if err != nil {
+		return err
+	}
+	format := exportFormatOf(cmd)
+	list, err := format.write(record)
+	if err != nil {
+		return err
+	}
+	_, err = cmd.OutOrStdout().Write(format.finish(list))
+	return err
 }
 
 func runEnvChannelsList(cmd *cobra.Command, _ []string) error {

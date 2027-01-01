@@ -272,8 +272,20 @@ condatainer overlay export env.img --from-history  # Only the packages you asked
 condatainer overlay export env.img -e              # The exact list of package files, for create -f
 ```
 
-- Building from the list later can fail or give different packages, for example when a version is no longer available.
-- The list has the Conda packages, and `environment.yml` also has those from `pip`. Everything else is left out, such as R packages from `install.packages` and programs from Go, npm or cargo.
+It also works with a snapshot, `env.sqf`, and with an overlay built from Conda packages, such as `salmon/2.7.0`.
+
+Building from a list later can fail or give different packages, for example when a version is no longer available.
+
+Both lists have the packages from Conda and from `pip`. Everything else is left out, such as R packages from `install.packages` and programs from Go, npm or cargo.
+
+To build an overlay from the exact list:
+
+```bash
+condatainer overlay export env.img -e -p rnaseq  # Write rnaseq.txt
+condatainer create -f rnaseq.txt                 # Build rnaseq.sqf
+```
+
+When the list has `pip` packages, only `condatainer` can read it. For `conda` or `micromamba`, use the `environment.yml`. See [The list behind the identity](identity.md#the-list-behind-the-identity).
 
 ## Maintain the overlay
 

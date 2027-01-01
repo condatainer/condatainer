@@ -91,6 +91,55 @@ func TestAStoppedInstallRollsBackAndFails(t *testing.T) {
 	}
 }
 
+// Micromamba gets the Conda packages of a list, and pip runs after it, once they are there.
+func TestInstallRunsPipForAnExplicitSpec(t *testing.T) {
+	list := filepath.Join(t.TempDir(), "list.txt")
+	text := "@CONDATAINER-EXPLICIT\nhttps://conda.anaconda.org/conda-forge/noarch/pip-26-0.conda#abc\npip cowsay==6.1\npip six @ https://lab.org/six.whl\n"
+	if err := os.WriteFile(list, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name      string
+		installed bool
+		args      []string
+		want      string
+	}{
+		{"installed", true, []string{"-y", "-f", list}, "cowsay==6.1\nsix @ https://lab.org/six.whl\n"},
+		{"answered no", false, []string{"-f", list}, ""},
+		{"joined flag", true, []string{"-y", "--file=" + list}, "cowsay==6.1\nsix @ https://lab.org/six.whl\n"},
+		{"dry run", true, []string{"--dry-run", "-f", list}, ""},
+	} {
+		env, argsPath := fakeEnvironment(t)
+		requirements := filepath.Join(t.TempDir(), "requirements")
+		condaList := filepath.Join(t.TempDir(), "conda")
+		script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + argsPath + "\nfor last; do :; done\ncase \" $* \" in *' run '*) cp \"$last\" " + requirements + ";; *) cp \"${last#--file=}\" " + condaList + ";; esac\n"
+		if err := os.WriteFile(env.Micromamba, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if tc.installed {
+			if err := os.MkdirAll(filepath.Join(env.Root, "conda-meta"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(env.Root, "conda-meta", "pip-26-0.json"), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := env.Install(t.Context(), tc.args, IO{}); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := os.ReadFile(condaList); string(got) != "@EXPLICIT\nhttps://conda.anaconda.org/conda-forge/noarch/pip-26-0.conda#abc\n" {
+			t.Errorf("%s: Micromamba got %q", tc.name, got)
+		}
+		got, _ := os.ReadFile(requirements)
+		if string(got) != tc.want {
+			t.Errorf("%s: pip got %q, want %q", tc.name, got, tc.want)
+		}
+		if args := strings.Join(readArgumentLines(t, argsPath), " "); tc.want != "" && !strings.Contains(args, "run -p "+env.Root+" python -m pip install --no-deps") {
+			t.Errorf("%s: pip ran as %q", tc.name, args)
+		}
+	}
+}
+
 func TestInstallDryRunSavesNoChannels(t *testing.T) {
 	env, _ := fakeEnvironment(t)
 	if err := env.Install(context.Background(), []string{"--dry-run", "-c", "pytorch", "python"}, IO{}); err != nil {

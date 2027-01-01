@@ -368,7 +368,7 @@ func (b *BuildObject) setCondaSpec() {
 	b.spec.Image.Description = ""
 	defer b.overrideDescription()
 
-	src := &CondaSource{Channels: slices.Clone(conda.Channels())}
+	src := &CondaSource{Channels: conda.WithoutLogins(conda.Channels())}
 	switch {
 	case b.buildSource != "" && utils.IsCondaFile(b.buildSource):
 		data, err := os.ReadFile(b.buildSource)
@@ -1145,6 +1145,11 @@ func newCondaObject(nameVersion, file string, packages []string, imagesDir strin
 	}
 	base.buildType = BuildTypeConda
 	base.setCondaSpec()
+	if input := base.spec.Source.Conda.File; input != nil {
+		if err := conda.CheckPip(input.Data); err != nil {
+			return nil, err
+		}
+	}
 	return base, nil
 }
 

@@ -93,7 +93,7 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - `--contain` alone gives `/tmp` a 64 MiB memory filesystem. A work directory in the build workspace backs `/var/tmp` and the home instead, so a build is limited by disk and the workspace removes it.
 - A script recipe starts in the scratch, `/cnt_tmp`. The wrapper never changes directory.
 - `/tmp` is the build's scratch, the same directory as `$TMPDIR`, so a tool that hardcodes `/tmp` and a recipe that uses `$TMPDIR` share files.
-- The environment is not cleaned. Host install paths and credential variables are removed, and proxy variables pass unchanged.
+- The environment is not cleaned. Host install paths, pip options that name a path or a target, and credential variables are removed. Proxy variables pass unchanged.
 - A script or a Conda build gets no credential. A private source comes in as an `#INPUT:`, which the host fetches.
 - A definition build keeps Apptainer's own isolation, which hides the home, the current directory and the host environment from `%post`.
   - `apptainer build` has no `--no-mount`, so a bind of an empty directory replaces the host's `/tmp`.
@@ -191,6 +191,7 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - A locked rebuild refuses a record whose count differs from the definition's, so no digest pins another stage.
 - Without the pin, a retagged upstream would leave the identity describing bytes the image does not contain.
 - Under `--store` the installed check follows the resolve, since the identity it predicts holds the digest.
+- A Conda file with pip packages has no predicted identity, since a solve does not report them. It is built, and the finished build is compared.
 - Resolution never fails a build. An unreachable registry records `unrecorded` and warns, so a login node behind a proxy can still build.
 - A bootstrap with no upstream (`scratch`, `localimage`, `debootstrap`) records nothing, which stays distinguishable from `unrecorded`.
 - A `scheme://` build synthesizes a definition, which becomes the recipe, so an image built here and a foreign one from the same URI share a recipe digest.

@@ -76,6 +76,7 @@ What CondaTainer embeds in an image: what it says it is, what loading it does to
 - A snapshot's two keys are one value. It has no inputs to abstract away, so "same environment" and "can substitute" cannot come apart.
   - Its preimage is the packed payload, so verification takes the recorded keys as they stand.
 - Conda schemes hash the stored exports byte for byte and skip the canonical model.
+  - The packages from pip are lines of those exports, so they count without a rule of their own.
 - Every key input is in the manifest or a stored source. Verification hashes the recipe and never reads its headers.
   - So a client older than a recipe's notation still verifies what was built from it.
   - `source.env` records the `#ENV:` values for that.

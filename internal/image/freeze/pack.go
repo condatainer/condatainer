@@ -107,7 +107,7 @@ func Pack(ctx context.Context, opts PackOptions, entries []ext3.Entry, tr Transl
 	}
 	upper := filepath.Join(mnt, ext3.UpperDir)
 
-	args, err := stageTranslation(stage, upper, tr)
+	args, err := stageTranslation(stage, tr)
 	if err != nil {
 		return meta.BuildTools{}, err
 	}
@@ -234,8 +234,9 @@ func archiveSources(entries []ext3.Entry, tr Translation) []string {
 
 // stageTranslation writes the -ef and -pf files and returns the arguments that
 // reference them.
-func stageTranslation(stage, upper string, tr Translation) ([]string, error) {
-	var args []string
+//   - Paths are excluded by pattern, since an exclude without -wildcards must exist and also takes every hard link of the file.
+func stageTranslation(stage string, tr Translation) ([]string, error) {
+	args := []string{"-wildcards"}
 	write := func(name, content, flag string) error {
 		if content == "" {
 			return nil
@@ -247,7 +248,7 @@ func stageTranslation(stage, upper string, tr Translation) ([]string, error) {
 		args = append(args, flag, p)
 		return nil
 	}
-	if err := write("exclude", tr.ExcludeFile(upper), "-ef"); err != nil {
+	if err := write("exclude", tr.ExcludeFile(), "-ef"); err != nil {
 		return nil, err
 	}
 	if err := write("pseudo", tr.PseudoFile(), "-pf"); err != nil {

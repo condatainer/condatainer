@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/image/ext3"
 	"github.com/condatainer/condatainer/internal/logging"
 )
@@ -45,7 +46,8 @@ const (
 // freeze rewrites deletions rather than carrying them across.
 type Translation struct {
 	// Exclude are paths relative to upper/ that must not be packed: the marker
-	// files themselves, which have no meaning in the artifact.
+	// files themselves, which have no meaning in the artifact, and the char 0:0
+	// nodes inside the environment.
 	Exclude []string
 	// Deleted are paths relative to upper/ that need a whiteout. Each becomes a
 	// mksquashfs pseudo-file definition, which puts a device node in the archive
@@ -81,7 +83,14 @@ func (t Translation) ForUnion() Translation {
 // and fuse-overlayfs marks every directory an overlay creates as opaque.
 type BaseLister func(ctx context.Context, dirs []string) (map[string][]string, error)
 
+// inEnv reports whether p, a path without its leading slash, is the environment's prefix or beneath it.
+// No base has that prefix, so a whiteout there hides nothing, and its name would show in a directory listing.
+func inEnv(p string) bool {
+	return p == meta.EnvPrefix[1:] || strings.HasPrefix(p, meta.EnvPrefix[1:]+"/")
+}
+
 // Translate reads an overlay's whiteouts and returns what the pack must do.
+//   - A whiteout inside the environment is left out of the artifact.
 //   - The scan cannot be by filename alone: an opaque directory is a marker file on fuse-overlayfs and only an xattr on kernel overlayfs.
 //   - Both are read from the raw filesystem with debugfs, so neither needs a mount or a privilege.
 func Translate(ctx context.Context, imgPath string, entries []ext3.Entry, base BaseLister) (Translation, error) {
@@ -94,6 +103,10 @@ func Translate(ctx context.Context, imgPath string, entries []ext3.Entry, base B
 		case e.IsCharDev():
 			// Already the form the artifact needs; pack it as it stands.
 			seenChar = true
+			if inEnv(e.Path) {
+				t.Exclude = append(t.Exclude, e.Path)
+				continue
+			}
 			t.Devices = append(t.Devices, e.Path)
 		case e.Name() == opqMarker:
 			seenFile = true
@@ -102,7 +115,9 @@ func Translate(ctx context.Context, imgPath string, entries []ext3.Entry, base B
 		case strings.HasPrefix(e.Name(), whPrefix):
 			seenFile = true
 			t.Exclude = append(t.Exclude, e.Path)
-			t.Deleted = append(t.Deleted, path.Join(e.Dir(), strings.TrimPrefix(e.Name(), whPrefix)))
+			if p := path.Join(e.Dir(), strings.TrimPrefix(e.Name(), whPrefix)); !inEnv(p) {
+				t.Deleted = append(t.Deleted, p)
+			}
 		}
 	}
 
@@ -194,12 +209,11 @@ func opaqueByXattr(ctx context.Context, imgPath string, entries []ext3.Entry) ([
 	return out, nil
 }
 
-// ExcludeFile renders the -ef list mksquashfs reads, one path per line, each
-// resolved against the mount point the pack reads the payload from.
-func (t Translation) ExcludeFile(mountUpper string) string {
+// ExcludeFile renders the -ef list mksquashfs reads with -wildcards: one pattern per line, relative to the archive's root.
+func (t Translation) ExcludeFile() string {
 	var b strings.Builder
 	for _, p := range t.Exclude {
-		b.WriteString(path.Join(mountUpper, p))
+		b.WriteString(patternEscaper.Replace(p))
 		b.WriteString("\n")
 	}
 	return b.String()

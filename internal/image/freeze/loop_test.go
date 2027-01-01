@@ -174,8 +174,8 @@ symlink file2ln keep`)
 		t.Errorf("fuse-overlayfs version = %q, want the tool's banner line", v)
 	}
 
-	// Layered result: what each path must be after the freeze. 'x' means not
-	// visible: absent, or a whiteout. A deletion stays a whiteout, since the base
+	// Layered result: what each path must be after the freeze. 'x' means
+	// absent. A deletion outside the environment stays a whiteout, since the base
 	// may hold the same path and the snapshot alone cannot say.
 	type want struct {
 		kind   byte   // '-', 'd', 'c', 'l', or 'x'
@@ -186,10 +186,10 @@ symlink file2ln keep`)
 		"cnt_env/bin/keep":   {'-', 3, ""},  // only in the snapshot: kept
 		"cnt_env/bin/new":    {'-', 4, ""},  // only in the .img: added
 		"cnt_env/bin/edit":   {'-', 12, ""}, // in both: the .img's copy wins
-		"cnt_env/bin/gone":   {'c', 0, ""},  // deleted in the .img
+		"cnt_env/bin/gone":   {'x', 0, ""},  // deleted in the .img
 		"cnt_env/lib/a":      {'-', 2, ""},  // untouched directory keeps its files
 		"cnt_env/lib/b":      {'-', 2, ""},
-		"cnt_env/old":        {'c', 0, ""}, // directory deleted in the .img
+		"cnt_env/old":        {'x', 0, ""}, // directory deleted in the .img
 		"cnt_env/old/x":      {'x', 0, ""},
 		"cnt_env/opq/new1":   {'-', 2, ""}, // opaque in the .img: only its own files
 		"cnt_env/opq/old1":   {'x', 0, ""},
@@ -210,7 +210,7 @@ symlink file2ln keep`)
 		"cnt_env/bin/ln2dir/d": {'-', 2, ""},
 		"cnt_env/dir2ln":       {'l', 0, "bin"}, // snapshot directory replaced by a symlink
 		"cnt_env/dir2ln/x":     {'x', 0, ""},
-		"cnt_env/bin/lngone":   {'c', 0, ""}, // snapshot symlink deleted in the .img
+		"cnt_env/bin/lngone":   {'x', 0, ""}, // snapshot symlink deleted in the .img
 		"usr/bin/basedir":      {'d', 0, ""}, // the snapshot's whiteout, recreated as a directory
 		"usr/bin/basedir/f":    {'-', 2, ""},
 		"usr/bin/baselink":     {'l', 0, "basefile2"}, // the snapshot's whiteout, recreated as a symlink
@@ -220,8 +220,8 @@ symlink file2ln keep`)
 		n, present := got[path]
 		switch {
 		case w.kind == 'x':
-			if present && n.kind != 'c' {
-				t.Errorf("%s: still visible as kind %q", path, n.kind)
+			if present {
+				t.Errorf("%s: still there as kind %q", path, n.kind)
 			}
 		case !present:
 			t.Errorf("%s: missing, want kind %q", path, w.kind)

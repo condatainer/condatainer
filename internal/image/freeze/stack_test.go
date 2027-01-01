@@ -16,6 +16,7 @@ func TestPlanStackedCarriesInheritedWhiteouts(t *testing.T) {
 		dir("gone gone"), wh("gone gone/x"),
 		dir("opq"), dir("opq/sub"), wh("opq/sub/y"),
 		dir("swap"), wh("swap/z"),
+		dir("cnt_env"), wh("cnt_env/removed"), // nothing beneath an environment needs it
 		dir(".cnt"),
 	}
 	entries := []ext3.Entry{

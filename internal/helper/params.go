@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/helper/helperscript"
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
 	"github.com/condatainer/condatainer/internal/scheduler/model"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -179,6 +180,7 @@ func PrintHelperUsage(w io.Writer, scriptName string, h helperscript.Header, spe
 	printSlots(w, h.Slots, width)
 	printParams(w, h.Params, width)
 	printPackages(w, h)
+	printEnvVars(w, h)
 	fmt.Fprintf(w, "\nSaved defaults: condatainer helper config %s [list | set KEY VALUE]\n", scriptName)
 }
 
@@ -274,6 +276,17 @@ func printPackages(w io.Writer, h helperscript.Header) {
 			notes = append(notes, "pin recommended")
 		}
 		fmt.Fprintln(w, strings.TrimRight(fmt.Sprintf("  %-12s %s", p.Spec, strings.Join(notes, "  ")), " "))
+	}
+}
+
+// printEnvVars lists each #ENV_VAR: as the line of a .env file.
+func printEnvVars(w io.Writer, h helperscript.Header) {
+	if len(h.EnvVars) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "\nVariables for the environment overlay, in its .env file:")
+	for _, v := range h.EnvVars {
+		fmt.Fprintln(w, "  "+notation.FormatAssignment(v.Key, v.Value, v.Note))
 	}
 }
 

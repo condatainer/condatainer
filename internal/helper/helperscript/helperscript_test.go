@@ -2,6 +2,7 @@ package helperscript
 
 import (
 	"errors"
+	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/lifecycle"
 	"github.com/condatainer/condatainer/internal/notation"
 	"slices"
@@ -21,6 +22,7 @@ const rstudioScript = `#!/bin/bash
 #PARAM: password optional=true desc='Login password'
 #ENV_PACKAGE: conda-forge::r-base prompt='R version' pin=true
 #ENV_PACKAGE: jupyterlab min=3
+#ENV_VAR: R_LIBS_USER value=/cnt_pkg/R/%v desc='R packages'
 #SINGLETON:
 #AUTOUPDATE: r source=cnt
 
@@ -65,6 +67,9 @@ func TestParseReadsAHelper(t *testing.T) {
 	}
 	if !slices.Equal(h.Packages, want) {
 		t.Errorf("packages = %+v, want %+v", h.Packages, want)
+	}
+	if want := []meta.EnvVar{{Key: "R_LIBS_USER", Value: "/cnt_pkg/R/%v", Note: "R packages"}}; !slices.Equal(h.EnvVars, want) {
+		t.Errorf("variables = %+v, want %+v", h.EnvVars, want)
 	}
 }
 
@@ -111,6 +116,7 @@ func TestEnvRequired(t *testing.T) {
 	for text, want := range map[string]bool{
 		"#ENV_REQUIRED:\n":                       true,
 		"#ENV_PACKAGE: python\n#ENV_REQUIRED:\n": true,
+		"#ENV_VAR: X value=1\n":                  false,
 		"#DESC: x\n":                             false,
 	} {
 		h, err := Parse("h", []byte(text))
@@ -151,6 +157,10 @@ func TestParseRefuses(t *testing.T) {
 		"#ENV_PACKAGE: fermi2 min=190 max=r204":                   "different letters",
 		"#ENV_PACKAGE: py thon":                                   "1: #ENV_PACKAGE",
 		"#ENV_PACKAGE: python\n#ENV_PACKAGE: conda-forge::python": "python is declared on line 1 too",
+		"#ENV_VAR: 1X value=a":                                    "not a variable name",
+		"#ENV_VAR: PATH value=/x":                                 "PATH cannot be set",
+		"#ENV_VAR: X desc=a":                                      "value= is required",
+		"#ENV_VAR: X value=a\n#ENV_VAR: X value=b":                "X is set on line 1 too",
 		"#ENV_REQUIRED: no":                                       "1: #ENV_REQUIRED",
 		"#DEP: overlays/tool.sqf":                                 "a helper names overlays, and overlays/tool.sqf is a file",
 		"#SLOT: r default=./r.sqf":                                "a helper names overlays, and ./r.sqf is a file",

@@ -1,0 +1,3 @@
+#ENV_VAR: R_LIBS_USER value=/cnt_pkg/R/%v desc='R packages in their own folder'
+---
+#ENV_VAR: PYTHONNOUSERSITE value=1

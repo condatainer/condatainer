@@ -959,6 +959,8 @@ gid('cfg-overlay').addEventListener('input', function () {
     _envPlan = null;
     renderStartPlan();
   }
+  // The variables of another overlay or helper go at once, before the check answers.
+  if (_envVarsFor !== _envVarsOwner()) _setEnvVars('', []);
   const hasOverlay = !!this.value;
   gid('ov-clear-btn').disabled = !hasOverlay;
   _scheduleOvCheck(this.value.trim());
@@ -1258,6 +1260,7 @@ async function _checkOverlayState(path) {
   const btn = gid('ov-new-btn');
   if (!path) {
     _ovExists = false; _ovWritable = false; _ovSnapshot = '';
+    _setEnvVars('', []);
     btn.textContent = 'New';
     btn.onclick = toggleOverlayCreate;
     gid('ov-edit-form').classList.remove('visible');
@@ -1268,12 +1271,15 @@ async function _checkOverlayState(path) {
     return;
   }
   try {
-    const r = await fetch('api/env/check?' + _envQuery(path));
+    const name = selectedHelper?.name || '';
+    const r = await fetch('api/env/check?' + _envQuery(path) + '&helper=' + encodeURIComponent(name));
     if (!r.ok) return;
     const st = await r.json();
+    if (path !== gid('cfg-overlay').value.trim() || name !== (selectedHelper?.name || '')) return;
     _ovExists   = !!st.exists;
     _ovWritable = !!st.writable;
     _ovSnapshot = st.snapshot || '';
+    _setEnvVars(_envVarsOwner(), st.variables || []);
     if (_ovExists && _ovWritable) {
       btn.textContent = 'Edit';
       btn.onclick = toggleOverlayEdit;
@@ -1314,6 +1320,21 @@ async function _checkOverlayState(path) {
 function useSnapshotOverlay(path) {
   if (_startBusy || _opRunning) return;
   _setEnvPlan({ path, create: true, size: '', packages: '', snapshot: _ovSnapshot });
+}
+
+/* ── Variables of the env overlay ────────── */
+// The helper's #ENV_VAR: lines, each NAME=value, that Start adds to the .env of the overlay in the field.
+let _envVars = [];
+let _envVarsFor = ''; // the helper and path they belong to
+
+function _envVarsOwner() {
+  return (selectedHelper?.name || '') + ' ' + gid('cfg-overlay').value.trim();
+}
+
+function _setEnvVars(owner, vars) {
+  _envVarsFor = owner;
+  _envVars = vars;
+  renderStartPlan();
 }
 
 /* ── Planned environment change ──────────── */
@@ -1365,6 +1386,10 @@ function renderStartPlan() {
       if (p.size) lines.push('Resize ' + name + ' to ' + p.size);
       if (p.packages) lines.push('Add to ' + name + ': ' + p.packages);
     }
+  }
+  if (_ovExists || p?.create) {
+    const file = gid('cfg-overlay').value.trim().split('/').pop() + '.env';
+    _envVars.forEach(v => lines.push('Set ' + v + ' in ' + file));
   }
   // Each word is a span, so a line wraps between words and never inside a package such as r-base=4.4.
   gid('start-plan-list').innerHTML = lines.map(l =>

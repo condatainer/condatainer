@@ -3,7 +3,7 @@
 Reads the header block of a helper script.
 
 - A helper has one model, `Header`, read by one `notation.DecodeHeader`. `helper run`, the dashboard and the history all read it, so they cannot disagree about a file.
-- It reads `#DESC:`, `#PARAM:`, `#ENV_PACKAGE:`, `#ENV_REQUIRED:`, `#SINGLETON:` and `#URL_MODE:`, and embeds `mount.HelperHeader` for `#DEP:`, `#SLOT:` and `#BIND:`, and `jobrequest.Resources` for the job headers.
+- It reads `#DESC:`, `#PARAM:`, `#ENV_PACKAGE:`, `#ENV_VAR:`, `#ENV_REQUIRED:`, `#SINGLETON:` and `#URL_MODE:`, and embeds `mount.HelperHeader` for `#DEP:`, `#SLOT:` and `#BIND:`, and `jobrequest.Resources` for the job headers.
 - A helper's `#DEP:` and `#SLOT:` name overlays, never files. A helper runs wherever it is started, so a path in it would mean a different file each time.
   - A helper's resource line takes no condition. The flags of `helper run` and the dashboard override it, so a choice between lines would decide nothing.
   - No job-control header and no `#WRITABLE:`: the launch decides those.
@@ -23,6 +23,12 @@ Reads the header block of a helper script.
   - A single name a scheduler or the system sets, such as `NCPUS` or `PATH`, is not refused. No list of them is complete.
 - `values=` is closed. A parameter is fixed choices or free text, and no helper needs both.
 - `desc=` is required, since the form and `helper run --help` show it as the label.
+
+## Variables of the environment
+
+- `#ENV_VAR:` says where a tool of the helper keeps its packages, so they do not land in another overlay. CondaTainer itself knows no language.
+- It is a default for the overlay, not a setting of one run. So it is written to the `.env`, and `e` and scripts use the same place.
+- It does not require an overlay, and a missing one never stops a start. `#ENV_PACKAGE:` and `#ENV_REQUIRED:` do.
 
 ## Packages
 

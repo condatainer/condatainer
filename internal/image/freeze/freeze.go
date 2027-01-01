@@ -109,19 +109,9 @@ func Freeze(ctx context.Context, opts Options) (_ Result, err error) {
 		if err != nil {
 			return Result{}, fmt.Errorf("read the metadata of %s: %w", opts.Snapshot, err)
 		}
-		for _, name := range sidecar.Unset {
-			if !slices.ContainsFunc(rt.Env, func(v meta.EnvVar) bool { return v.Key == name }) {
-				log.Warn(fmt.Sprintf("%s.env unsets %s, which the snapshot does not set", filepath.Base(opts.Image), name))
-			}
-		}
 		env = stackEnv(rt.Env, env, sidecar.Unset)
 		if opts.Description == nil {
 			opts.Description = &rt.Description
-		}
-	}
-	if opts.Snapshot == "" {
-		for _, name := range sidecar.Unset {
-			log.Warn(fmt.Sprintf("%s.env unsets %s, but the overlay has no snapshot beneath it", filepath.Base(opts.Image), name))
 		}
 	}
 

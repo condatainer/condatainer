@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/helper/helperscript"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -15,26 +16,29 @@ import (
 
 func TestEnvSteps(t *testing.T) {
 	pinned := []helperscript.Package{{Name: "r-base", Pin: true}}
+	vars := []meta.EnvVar{{Key: "R_LIBS_USER", Value: "/cnt_pkg/R/%v", Note: "R packages"}}
+	const addVar = "SH CNTBIN _helper env-add /w/env.img 'R_LIBS_USER=/cnt_pkg/R/%v  ## R packages' || true"
 	for name, tc := range map[string]struct {
 		opts RunOptions
 		want []string
 	}{
-		"nothing": {RunOptions{EnvImg: "/w/env.img"}, nil},
+		"no overlay": {RunOptions{}, nil},
+		"no change":  {RunOptions{EnvImg: "/w/env.img"}, []string{addVar}},
 		"create with packages": {
 			RunOptions{EnvImg: "/w/env.img", EnvChange: &EnvChange{Create: true, SizeMB: 100, Packages: []string{"r-base>=4"}}},
-			[]string{`SH if [ -e /w/env.img ]; then exec CNTBIN exec -w -o /w/env.img -- CNT env install -y 'r-base>=4'; else exec CNTBIN overlay create /w/env.img -s 100M -p small -- 'r-base>=4'; fi`, "exec -w -o /w/env.img -- bash -c 'mm pin add r-base'"},
+			[]string{`SH if [ -e /w/env.img ]; then exec CNTBIN exec -w -o /w/env.img -- CNT env install -y 'r-base>=4'; else exec CNTBIN overlay create /w/env.img -s 100M -p small -- 'r-base>=4'; fi`, addVar, "exec -w -o /w/env.img -- bash -c 'mm pin add r-base'"},
 		},
 		"create outside the project": {
 			RunOptions{EnvImg: "/w/env.img", NoProject: true, EnvChange: &EnvChange{Create: true, SizeMB: 100, Packages: []string{"jq"}}},
-			[]string{`SH [ -e /w/env.img ] || exec CNTBIN overlay create /w/env.img -s 100M -p small`, "exec --no-project -w -o /w/env.img -- CNT env install -y jq", "exec --no-project -w -o /w/env.img -- bash -c 'mm pin add r-base'"},
+			[]string{`SH [ -e /w/env.img ] || exec CNTBIN overlay create /w/env.img -s 100M -p small`, addVar, "exec --no-project -w -o /w/env.img -- CNT env install -y jq", "exec --no-project -w -o /w/env.img -- bash -c 'mm pin add r-base'"},
 		},
 		"resize then add": {
 			RunOptions{EnvImg: "/w/env.img", EnvChange: &EnvChange{SizeMB: 200, Packages: []string{"jq"}}},
-			[]string{"overlay resize /w/env.img -s 200M", "exec -w -o /w/env.img -- CNT env install -y jq"},
+			[]string{"overlay resize /w/env.img -s 200M", addVar, "exec -w -o /w/env.img -- CNT env install -y jq"},
 		},
 	} {
 		var got []string
-		for _, step := range envSteps("cnt", tc.opts, pinned) {
+		for _, step := range envSteps("cnt", tc.opts, pinned, vars) {
 			got = append(got, step.Line)
 		}
 		if len(got) != len(tc.want) {
@@ -166,7 +170,7 @@ func TestEnvStepsCreateRunsTwice(t *testing.T) {
 	} {
 		os.Remove(img)
 		os.Remove(calls)
-		step := envSteps(exe, RunOptions{EnvImg: img, EnvChange: &tc.change}, nil)[0].Line
+		step := envSteps(exe, RunOptions{EnvImg: img, EnvChange: &tc.change}, nil, nil)[0].Line
 		for range 2 {
 			if out, err := exec.Command("sh", "-c", step).CombinedOutput(); err != nil {
 				t.Fatalf("%s: %v: %s", step, err, out)

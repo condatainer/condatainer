@@ -98,6 +98,12 @@ Try the dashboard here. In this demo, code-server and xfce4 are already added, a
 
     **Plan** only notes the change, and **Start** carries it out in the helper's job. To drop it, click **Discard environment overlay change**. If a package cannot be installed, the helper does not start, and its job log says why.
 
+    A helper can add a [variable](environments.md#set-environment-variables) to `env.img.env`, such as one that keeps the packages in your home directory out of the app. **Start will first** shows it. A value you set yourself stays. To decline the variable, write `unset` and its name in `env.img.env`:
+
+    ```bash title="env.img.env"
+    unset PYTHONNOUSERSITE
+    ```
+
     To remove a package, run `mm remove` in a terminal that has the environment open, such as [`condatainer e`](environments.md).
   </TabItem>
   <TabItem label="Jobs">

@@ -11,6 +11,7 @@ import (
 	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/runtime/mount/mounttest"
+	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // An overlay that sets PATH keeps its other variables, and PATH is dropped with a warning that names where it is set.
@@ -132,7 +133,7 @@ func TestSidecarReadsUnsetLines(t *testing.T) {
 	}
 }
 
-// An unset removes the snapshot's variable and its note. Another overlay's variable of that name stays, and a name the snapshot does not set warns.
+// An unset removes the snapshot's variable and its note. Another overlay's variable of that name stays, and an unset with nothing to remove says nothing.
 func TestUnsetRemovesTheSnapshotsVariable(t *testing.T) {
 	dir := t.TempDir()
 	requireSquashfsTools(t)
@@ -151,14 +152,38 @@ func TestUnsetRemovesTheSnapshotsVariable(t *testing.T) {
 	if _, ok := notes["GOPATH"]; ok {
 		t.Errorf("notes = %v, want the snapshot's note for GOPATH removed", notes)
 	}
-	for _, want := range []string{"GOPATH of " + filepath.Base(snapshot) + " is removed", "unsets MISSING, which the snapshot does not set"} {
-		if !slices.ContainsFunc(diagnostics, func(d Diagnostic) bool { return strings.Contains(d.Message, want) }) {
-			t.Errorf("diagnostics = %v, want one with %q", diagnostics, want)
-		}
+	if len(diagnostics) != 1 || !strings.Contains(diagnostics[0].Message, "GOPATH of "+filepath.Base(snapshot)+" is removed") {
+		t.Errorf("diagnostics = %v, want only the removed GOPATH", diagnostics)
 	}
 
-	configs, _, diagnostics = CollectOverlayEnv([]string{img})
-	if len(configs) != 0 || !slices.ContainsFunc(diagnostics, func(d Diagnostic) bool { return strings.Contains(d.Message, "no snapshot is paired") }) {
-		t.Errorf("configs = %v, diagnostics = %v, want a warning that no snapshot is paired", configs, diagnostics)
+	if configs, _, diagnostics = CollectOverlayEnv([]string{img}); len(configs) != 0 || len(diagnostics) != 0 {
+		t.Errorf("with no snapshot: configs = %v, diagnostics = %v, want none", configs, diagnostics)
+	}
+}
+
+// A variable is added to the .env once, and one the user or the paired snapshot sets or unsets stays as it is.
+func TestAddEnvVarsKeepsWhatIsDecided(t *testing.T) {
+	requireSquashfsTools(t)
+	dir := t.TempDir()
+	rt := envRuntime()
+	rt.Env = []meta.EnvVar{{Key: "FROZEN", Value: "1"}}
+	packRuntimeSqf(t, filepath.Join(dir, "env.sqf"), rt)
+	img := filepath.Join(dir, "env.img")
+	before := "# mine\nMINE=1\nunset GONE" // no line end, as an editor may leave it
+	writeSidecar(t, img, before)
+
+	vars := []meta.EnvVar{{Key: "FROZEN", Value: "2"}, {Key: "MINE", Value: "2"}, {Key: "GONE", Value: "2"}, {Key: "R_LIBS_USER", Value: "/cnt_pkg/R/%v", Note: "R packages"}}
+	for _, want := range [][]meta.EnvVar{vars[3:], nil} {
+		if added, err := AddEnvVars(img, vars); err != nil || !slices.Equal(added, want) {
+			t.Errorf("added = %v, %v; want %v", added, err, want)
+		}
+	}
+	if text, _ := os.ReadFile(img + ".env"); string(text) != before+"\nR_LIBS_USER=/cnt_pkg/R/%v  ## R packages\n" {
+		t.Errorf(".env = %q", text)
+	}
+
+	fresh := filepath.Join(dir, "new.img")
+	if added, err := AddEnvVars(fresh, vars[:1]); err != nil || len(added) != 1 || !utils.FileExists(fresh+".env") {
+		t.Errorf("with no .env: added = %v, %v", added, err)
 	}
 }

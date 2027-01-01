@@ -158,6 +158,10 @@ Runs the lifecycle of a helper service job: resolve params, check overlays, subm
 - `#ENV_PACKAGE:` is two requirements: the packages are installed, and a writable form exists to install into. `#ENV_REQUIRED:` is the second alone.
   - A bare `.sqf` snapshot can satisfy the first. It cannot satisfy the second, so the plan refuses it and guided creation runs.
   - Guided creation still mounts the paired snapshot during the install. Only the difference lands in the new `.img`.
+- `#ENV_VAR:` is added to the `.env` of the writable overlay at every start that finds it missing, after a create and before the helper.
+  - It is not a choice, so packages stay in a place of their own in the overlay whichever way the overlay was made.
+  - A variable that the `.env` or the paired snapshot sets or unsets is never changed. An `unset` line is how a user declines one.
+  - A `.env` that cannot be written does not stop the helper.
 - A package is checked by name, and its version only against `min=` and `max=`.
   - A range reaches micromamba only as an exact version, the newest listed in range, since a `>` in a spec is read by the shell.
 - The package check reads the `.img` and its paired snapshot together.

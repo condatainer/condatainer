@@ -7,8 +7,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/helper/helperscript"
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/utils"
 )
@@ -69,13 +71,17 @@ func (c *EnvChange) unmet(err error) error {
 	return nil
 }
 
-// envSteps make the environment change of opts, which the job runs before the helper.
+// envSteps make the environment change of opts and add vars to the .env of its overlay, which the job runs before the helper.
 //   - A new overlay has the pin=true packages of pkgs pinned.
+//   - A .env that cannot be written does not stop the job.
 //   - With NoProject a new overlay is created empty and filled by exec, which can ignore the project.
 //   - The job may run again, so a create is skipped when the file is there, and its packages are installed into it instead.
-func envSteps(exe string, opts RunOptions, pkgs []helperscript.Package) []JobStep {
+func envSteps(exe string, opts RunOptions, pkgs []helperscript.Package, vars []meta.EnvVar) []JobStep {
 	c := opts.EnvChange
 	if c == nil {
+		c = &EnvChange{}
+	}
+	if opts.EnvImg == "" {
 		return nil
 	}
 	img := filepath.Clean(opts.EnvImg)
@@ -93,6 +99,16 @@ func envSteps(exe string, opts RunOptions, pkgs []helperscript.Package) []JobSte
 	name := "`" + filepath.Base(img) + "`"
 	var steps []JobStep
 	step := func(doing, line string) { steps = append(steps, JobStep{doing, line}) }
+	setVars := func() {
+		if len(vars) == 0 {
+			return
+		}
+		args := []string{"_helper", "env-add", img}
+		for _, v := range vars {
+			args = append(args, notation.FormatAssignment(v.Key, v.Value, v.Note))
+		}
+		step("Setting the variables of "+name, jobLine("sh", "-c", line(args...)+" || true"))
+	}
 	switch {
 	case c.Create:
 		doing := "Creating " + name
@@ -110,6 +126,7 @@ func envSteps(exe string, opts RunOptions, pkgs []helperscript.Package) []JobSte
 			script = "if " + there + "; then exec " + inside(add...) + "; else exec " + line(create...) + "; fi"
 		}
 		step(doing, jobLine("sh", "-c", script))
+		setVars()
 		if len(c.Packages) > 0 && opts.NoProject {
 			step("Installing packages into "+name, inside(add...))
 		}
@@ -120,6 +137,7 @@ func envSteps(exe string, opts RunOptions, pkgs []helperscript.Package) []JobSte
 		if c.SizeMB > 0 {
 			step("Resizing "+name, line("overlay", "resize", img, "-s", size))
 		}
+		setVars()
 		if len(c.Packages) > 0 {
 			step("Installing packages into "+name, inside(add...))
 		}

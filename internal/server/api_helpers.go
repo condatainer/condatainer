@@ -23,6 +23,7 @@ import (
 	"github.com/condatainer/condatainer/internal/image/ext3"
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/logging/weblog"
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
@@ -233,8 +234,9 @@ func (s *srv) handleEnvInfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, resp)
 }
 
-// handleEnvCheck serves GET /api/env/check?path=...&cwd=...
+// handleEnvCheck serves GET /api/env/check?path=...&cwd=...&helper=...
 //   - With no path it answers for the overlay found in cwd.
+//   - With a helper, variables are its #ENV_VAR: lines that a start adds to the overlay, there or not, each NAME=value.
 func (s *srv) handleEnvCheck(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	path := envPath(q.Get("path"), q.Get("cwd"))
@@ -246,7 +248,18 @@ func (s *srv) handleEnvCheck(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, st)
+	resp := struct {
+		helper.EnvStatus
+		Variables []string `json:"variables,omitempty"`
+	}{EnvStatus: st}
+	if script, err := config.FindHelperScript(q.Get("helper")); err == nil && utils.IsImg(path) {
+		h, _ := helperscript.Read(script)
+		vars, _ := container.UnsetEnvVars(path, h.EnvVars)
+		for _, v := range vars {
+			resp.Variables = append(resp.Variables, notation.FormatAssignment(v.Key, v.Value, ""))
+		}
+	}
+	writeJSON(w, resp)
 }
 
 // handleHelperMissingParams serves GET /api/helpers/{name}/missing-params

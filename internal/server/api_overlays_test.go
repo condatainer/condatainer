@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/condatainer/condatainer/internal/config"
@@ -121,5 +122,33 @@ func TestEnvCheckReadsARelativePathFromCWD(t *testing.T) {
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil || !st.Exists {
 		t.Errorf("body = %s, err = %v, want the file in cwd to exist", rec.Body, err)
+	}
+}
+
+// The check lists the helper's variables that the .env does not decide. With no helper named it lists none.
+func TestEnvCheckNamesTheVariablesAStartAdds(t *testing.T) {
+	cwd, scripts := t.TempDir(), t.TempDir()
+	for path, text := range map[string]string{
+		filepath.Join(cwd, "x.img"):     "",
+		filepath.Join(cwd, "x.img.env"): "MINE=1\n",
+		filepath.Join(scripts, "ide"):   "#!/bin/bash\n#ENV_VAR: MINE value=2\n#ENV_VAR: R_LIBS_USER value=/cnt_pkg/R/%v desc='R packages'\n",
+	} {
+		if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := config.GlobalDataPaths.HelperScriptsDirs
+	config.GlobalDataPaths.HelperScriptsDirs = []string{scripts}
+	t.Cleanup(func() { config.GlobalDataPaths.HelperScriptsDirs = old })
+
+	for query, want := range map[string][]string{"path=x.img&helper=ide": {"R_LIBS_USER=/cnt_pkg/R/%v"}, "path=new.img&helper=ide": {"MINE=2", "R_LIBS_USER=/cnt_pkg/R/%v"}, "path=x.img&helper=": nil} {
+		rec := httptest.NewRecorder()
+		(&srv{}).handleEnvCheck(rec, httptest.NewRequest(http.MethodGet, "/api/env/check?"+query+"&cwd="+cwd, nil))
+		var st struct {
+			Variables []string `json:"variables"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil || !slices.Equal(st.Variables, want) {
+			t.Errorf("%s: body = %s, err = %v, want %v", query, rec.Body, err, want)
+		}
 	}
 }

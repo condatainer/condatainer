@@ -133,6 +133,18 @@ func TestPrintPackages(t *testing.T) {
 	}
 }
 
+func TestPrintEnvVars(t *testing.T) {
+	h, err := helperscript.Parse("h", []byte("#ENV_VAR: R_LIBS_USER value=/cnt_pkg/R/%v desc='R packages'\n#ENV_VAR: PYTHONNOUSERSITE value=1\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	printEnvVars(&out, h)
+	if want := "\nVariables for the environment overlay, in its .env file:\n  R_LIBS_USER=/cnt_pkg/R/%v  ## R packages\n  PYTHONNOUSERSITE=1\n"; out.String() != want {
+		t.Errorf("printed %q, want %q", out.String(), want)
+	}
+}
+
 // A job exports each value under the variable the parameter names.
 func TestExportedParams(t *testing.T) {
 	declared := []helperscript.Param{{Name: "password", Export: "PASSWORD"}, {Name: "auth"}, {Name: "unset"}}

@@ -1,11 +1,9 @@
 package recipe
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/notation"
-	"github.com/condatainer/condatainer/internal/utils"
 )
 
 // EnvVar is one #ENV: contribution. Segments keep {prefix} intact, since the
@@ -50,25 +48,11 @@ type envLine struct {
 }
 
 // readEnv checks one #ENV: line. lines holds the line of each name read so far.
-//   - The name is a variable name, and a name set twice is refused, naming both lines.
-//   - PATH is refused, since it is built when the container starts and a recorded value would be ignored.
-//   - value= is required. It keeps its {{name}} tokens until a build fills them, and {prefix} stays until the image is loaded.
+//   - The value keeps its {{name}} tokens until a build fills them, and {prefix} stays until the image is loaded.
 func readEnv(line envLine, lines map[string]int) (EnvVar, error) {
-	fail := func(format string, args ...any) (EnvVar, error) {
-		return EnvVar{}, notation.ErrorAt("#ENV", line.Line, format, args...)
+	if err := notation.CheckVariable("#ENV", line.Line, line.Name, line.Value, lines); err != nil {
+		return EnvVar{}, err
 	}
-	switch {
-	case !utils.IsVariableName(line.Name):
-		return fail("%w", utils.Accepting(fmt.Errorf("%q is not a variable name", line.Name), ": letters, digits and underscores, not starting with a digit"))
-	case line.Name == "PATH":
-		return fail("PATH cannot be set, since CondaTainer builds it")
-	case line.Value == "":
-		return fail("value= is required")
-	}
-	if first, dup := lines[line.Name]; dup {
-		return fail("%s is set on line %d too", line.Name, first)
-	}
-	lines[line.Name] = line.Line
 	return EnvVar{Key: line.Name, Segments: tokenize(line.Value), Note: line.Desc}, nil
 }
 

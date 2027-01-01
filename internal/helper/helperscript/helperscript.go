@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/catalog/source/autoupdate"
 	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
@@ -27,8 +28,9 @@ type Header struct {
 	Binds      []string        // #BIND:, as written; the job script fills in a $VAR
 	// Resources are #NCPU:, #MEM:, #TIME: and #GPU:, the defaults the flags of helper run and the dashboard override.
 	Resources jobrequest.Resources
-	Params    []Param   // #PARAM:, in the order written
-	Packages  []Package // #ENV_PACKAGE:, in the order written
+	Params    []Param       // #PARAM:, in the order written
+	Packages  []Package     // #ENV_PACKAGE:, in the order written
+	EnvVars   []meta.EnvVar // #ENV_VAR:, in the order written
 	// EnvRequired is set when the helper needs a writable environment overlay: by #ENV_REQUIRED:, or by any #ENV_PACKAGE:.
 	EnvRequired bool
 	Singleton   bool // #SINGLETON:
@@ -44,6 +46,7 @@ type header struct {
 	jobrequest.Resources
 	Params                  []paramLine   `key:"#PARAM" doc:"A setting that '--param' gives when the helper starts. The script reads it as a variable."`
 	Packages                []packageLine `key:"#ENV_PACKAGE" doc:"A conda package the writable environment overlay must hold. The helper then requires that overlay."`
+	EnvVars                 []envVarLine  `key:"#ENV_VAR" doc:"A variable for the writable environment overlay. A start adds it to the '.env' file of the overlay, unless it is set or unset there. It does not require an overlay."`
 	EnvRequired             notation.Flag `key:"#ENV_REQUIRED" doc:"The helper needs a writable environment overlay. Written bare or as 'true'. 'false' leaves it off. A '#ENV_PACKAGE:' line needs no '#ENV_REQUIRED:'."`
 	Singleton               notation.Flag `key:"#SINGLETON" doc:"Allows one running instance of the helper for each user. Written bare or as 'true'. 'false' leaves it off."`
 	URLMode                 URLMode       `key:"#URL_MODE" doc:"How the link reaches the app: 'subdomain' (the default), or 'strip' or 'base' under '/h/<id>/'. 'strip' removes that prefix from each request, and 'base' keeps it."`
@@ -147,6 +150,8 @@ func Check(path string, text []byte) (Header, notation.Notes, error) {
 	out.Params, err = readParams(h.Params)
 	add(err)
 	out.Packages, err = readPackages(h.Packages)
+	add(err)
+	out.EnvVars, err = readEnvVars(h.EnvVars)
 	add(err)
 
 	return out, notes, notation.InFile(path, problems...)

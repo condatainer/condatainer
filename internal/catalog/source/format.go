@@ -88,7 +88,7 @@ var helperGroups = []group{
 	{keys: []string{"#NCPU", "#MEM", "#TIME", "#GPU", "#SINGLETON"}},
 	{keys: []string{"#SBATCH"}}, {keys: []string{"#PBS"}}, {keys: []string{"#BSUB"}},
 	{keys: []string{"#DEP", "#SLOT"}, asWritten: true},
-	{keys: []string{"#ENV_REQUIRED", "#ENV_PACKAGE"}},
+	{keys: []string{"#ENV_REQUIRED", "#ENV_PACKAGE", "#ENV_VAR"}},
 	{keys: []string{"#BIND"}},
 	{keys: []string{"#PARAM"}},
 	{keys: []string{"#AUTOUPDATE"}},
@@ -116,6 +116,7 @@ var helperOptions = options{
 	"#AUTOUPDATE":  updateOptions,
 	"#DEP":         {"min", "max", "type", "optional"},
 	"#ENV_PACKAGE": {"min", "max", "pin", "prompt"},
+	"#ENV_VAR":     {"value", "desc"},
 	"#PARAM":       {"export", "optional", "desc", "default", "sort", "values"},
 	"#SLOT":        {"distro", "env", "bin", "min", "max", "type", "optional", "desc", "default", "sort", "choices"},
 }

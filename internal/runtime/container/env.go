@@ -250,6 +250,66 @@ func readEnvSidecar(imgPath string) (EnvSidecar, []error, error) {
 	return sidecar, problems, nil
 }
 
+// UnsetEnvVars returns those of vars that neither the .env of a writable overlay nor its paired snapshot sets, or unsets.
+func UnsetEnvVars(imgPath string, vars []meta.EnvVar) ([]meta.EnvVar, error) {
+	sidecar, _, err := readEnvSidecar(imgPath)
+	if err != nil {
+		return nil, err
+	}
+	known := map[string]bool{}
+	for _, name := range sidecar.Unset {
+		known[name] = true
+	}
+	decided := sidecar.Vars
+	if snapshot := LookupSnapshot(imgPath).Path; snapshot != "" {
+		rt, err := meta.ReadRuntime(snapshot)
+		if err != nil {
+			return nil, err
+		}
+		decided = append(decided, rt.Env...)
+	}
+	for _, v := range decided {
+		known[v.Key] = true
+	}
+	var out []meta.EnvVar
+	for _, v := range vars {
+		if !known[v.Key] {
+			out = append(out, v)
+		}
+	}
+	return out, nil
+}
+
+// AddEnvVars adds those of vars that UnsetEnvVars returns to the end of the .env of a writable overlay, and returns them. What the file holds stays as written.
+func AddEnvVars(imgPath string, vars []meta.EnvVar) ([]meta.EnvVar, error) {
+	add, err := UnsetEnvVars(imgPath, vars)
+	if err != nil || len(add) == 0 {
+		return nil, err
+	}
+	path := imgPath + ".env"
+	open := func() (*os.File, error) { return os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0) }
+	text, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		open = func() (*os.File, error) { return utils.CreateFileNew(path) }
+	} else if err != nil {
+		return nil, err
+	}
+	var b strings.Builder
+	if len(text) > 0 && text[len(text)-1] != '\n' {
+		b.WriteByte('\n')
+	}
+	for _, v := range add {
+		b.WriteString(notation.FormatAssignment(v.Key, v.Value, v.Note))
+		b.WriteByte('\n')
+	}
+	f, err := open()
+	if err != nil {
+		return nil, err
+	}
+	_, err = f.WriteString(b.String())
+	return add, errors.Join(err, f.Close())
+}
+
 // sidecarDescription returns the value of the one #DESC: line in the text of a .env. The line may stand anywhere in the file, and every other comment is skipped.
 func sidecarDescription(text []byte) (description string, problems []error) {
 	const key = "#DESC"
@@ -344,11 +404,9 @@ func CollectOverlayEnv(paths []string) (map[string]string, map[string]string, []
 				return PairsWith(cleanOverlayPath(l.overlay), cleanOverlayPath(other.overlay))
 			})
 			if snapshot < 0 {
-				diagnostics = append(diagnostics, Diagnostic{Level: "warn", Message: fmt.Sprintf("%s.env unsets %s, but no snapshot is paired with it.", cleanOverlayPath(l.overlay), name)})
 				continue
 			}
 			if _, set := layers[snapshot].Configs[name]; !set {
-				diagnostics = append(diagnostics, Diagnostic{Level: "warn", Message: fmt.Sprintf("%s.env unsets %s, which the snapshot does not set.", cleanOverlayPath(l.overlay), name)})
 				continue
 			}
 			delete(layers[snapshot].Configs, name)

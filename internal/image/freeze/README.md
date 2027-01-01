@@ -5,8 +5,8 @@
 - Freeze and unfreeze run on the host with `mksquashfs`, `mke2fs`, `debugfs` and `unsquashfs`. No base image.
 - Reading an image without mounting it needs nothing more.
 - `Unfreeze` needs a live mount, because `mke2fs -d` finds whiteout device nodes through `stat()`. An unprivileged `unsquashfs -d` cannot create them at all.
-- Packing an image in place and reading a `.sif` need a mount too.
-- Every mount is `MountedRun`, which runs them in one apptainer job. `internal/build` reuses it to read a `.sif`.
+- Packing an image in place needs a mount too.
+- Every mount is `MountedRun`, which runs them in one apptainer job.
 
 ## The apptainer job
 
@@ -21,6 +21,7 @@
 - The mounts are `--fusemount`, never `--overlay`. An overlay merges the artifact into `/`, so the root's own files would be read with it.
 - The root is a bare sandbox directory made for the job. The host's system directories, the toolchain, the directories on `PATH` and the paths the caller names are bound into it.
   - A file is bound as its directory. A path that does not exist yet stands for its parent.
+  - Links are resolved before the job is made, since the folder a link leads to is not bound. The script has the paths too, so resolving only the binds is not enough.
   - `/etc/passwd` and `/etc/group` are the exception and are bound as files. Binding `/etc` brings in the host's `resolv.conf`, which can be a link into `/run`, and the job's root has none.
 - `TMPDIR` in the job is the job's own directory. The host's value can name a directory that is not bound, as a scheduler's often does.
 - A `--fusemount` specification is split on spaces and commas, and quoting does not help.

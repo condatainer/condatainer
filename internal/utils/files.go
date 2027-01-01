@@ -62,7 +62,7 @@ func IsSif(path string) bool {
 const SingularityDir = ".singularity.d"
 
 // BashPath is where bash must exist inside any chosen container root —
-// checked wherever one is built, imported, or selected at run time.
+// checked wherever one is built or selected at run time.
 const BashPath = "bin/bash"
 
 // IsSandboxDir reports whether path is an unpacked container root: a directory

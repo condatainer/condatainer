@@ -57,11 +57,11 @@ func Pack(ctx context.Context, opts PackOptions, entries []ext3.Entry, tr Transl
 	}
 	tools := meta.BuildTools{Mksquashfs: mksquashfsVersion(ctx, mksquashfsBin)}
 
-	img, err := filepath.Abs(opts.Image)
+	img, err := realPath(opts.Image)
 	if err != nil {
 		return meta.BuildTools{}, err
 	}
-	target, err := filepath.Abs(opts.Target)
+	target, err := realPath(opts.Target)
 	if err != nil {
 		return meta.BuildTools{}, err
 	}
@@ -76,7 +76,7 @@ func Pack(ctx context.Context, opts PackOptions, entries []ext3.Entry, tr Transl
 	// the scratch a build uses rather than beside the artifact, which would
 	// scatter working directories into an images directory and, on NFS, leave
 	// .nfs* placeholders behind.
-	scratch, err := config.EnsureTmpDir()
+	scratch, err := jobScratch()
 	if err != nil {
 		return meta.BuildTools{}, fmt.Errorf("stage translation: %w", err)
 	}

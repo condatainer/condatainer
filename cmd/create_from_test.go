@@ -12,7 +12,7 @@ import (
 func TestFromArchive(t *testing.T) {
 	for source, want := range map[string]bool{
 		"https://example.org/app.tar.gz": true, "http://example.org/app": true, "./app.tar.gz": true, "./jq": true,
-		"docker://ubuntu:22.04": false, "oras://x/y": false, "x.def": false, "x.sh": false, "x.sif": false,
+		"docker://ubuntu:22.04": false, "oras://x/y": false, "x.def": false, "x.sh": false,
 	} {
 		if got := fromArchive(source); got != want {
 			t.Errorf("fromArchive(%q) = %v, want %v", source, got, want)

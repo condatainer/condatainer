@@ -576,7 +576,7 @@ var (
 	imgExts        = []string{"img", "ext3"}
 	sqfExts        = []string{"sqf", "sqsh", "squashfs"}
 	condaFileExts  = []string{"yml", "yaml", "txt"}
-	recipeFileExts = []string{"sh", "bash", "def", "sif"} // what create -f builds from besides a Conda file
+	recipeFileExts = []string{"sh", "bash", "def"} // what create -f builds from besides a Conda file
 )
 
 // completeFiles completes folders and the files with one of the extensions. The files are not opened.

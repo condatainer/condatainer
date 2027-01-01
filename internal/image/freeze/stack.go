@@ -206,7 +206,7 @@ func packStacked(ctx context.Context, opts PackOptions, img, target, stage, mksq
 	tools.Fuse2fs = fuse2fsVersion(ctx, fuse2fs)
 	tools.FuseOverlayfs = fuseOverlayfsVersion(ctx, overlayfs)
 
-	snapshot, err := filepath.Abs(opts.Snapshot)
+	snapshot, err := realPath(opts.Snapshot)
 	if err != nil {
 		return meta.BuildTools{}, err
 	}

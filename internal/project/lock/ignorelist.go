@@ -198,8 +198,8 @@ func ListIgnored(root string, unread func(error)) ([]IgnoreRule, error) {
 		}
 		found[i].Matches++
 	}
-	err = filepath.WalkDir(root, func(file string, entry fs.DirEntry, err error) error {
-		if err != nil || file == root {
+	err = walkProject(root, func(file string, entry fs.DirEntry, err error) error {
+		if err != nil {
 			return err
 		}
 		rel, isDir := mustRel(root, file), entry.IsDir()

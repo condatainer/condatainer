@@ -37,6 +37,29 @@ var systemDirs = []string{"/usr", "/bin", "/sbin", "/lib", "/lib64"}
 // where /etc/resolv.conf can be a link into /run, which the job's root does not have.
 var systemFiles = []string{"/etc/passwd", "/etc/group"}
 
+// realPath is path without links, for the job, which sees a link but not the folder it leads to.
+// A file that does not exist yet keeps its name in the real folder.
+func realPath(path string) (string, error) {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		return real, nil
+	}
+	dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+	return filepath.Join(dir, filepath.Base(path)), err
+}
+
+// jobScratch is the real path of the folder for temporary files that the job sees.
+func jobScratch() (string, error) {
+	dir, err := config.EnsureTmpDir()
+	if err != nil {
+		return "", err
+	}
+	return realPath(dir)
+}
+
 // runJob makes the mounts in one apptainer job, started through the hidden `_mount_job` command.
 //   - The command is a separate process that never enters a namespace, so it keeps its Pdeathsig. The apptainer it starts does not.
 //   - Killing its process group ends the command, the apptainer, the FUSE servers and the work together.
@@ -45,7 +68,7 @@ func runJob(ctx context.Context, mounts []Mount, binds []string, work string, io
 	if err != nil {
 		return fmt.Errorf("locating condatainer binary: %w", err)
 	}
-	scratch, err := config.EnsureTmpDir()
+	scratch, err := jobScratch()
 	if err != nil {
 		return fmt.Errorf("stage job: %w", err)
 	}

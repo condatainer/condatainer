@@ -110,7 +110,7 @@ What you give `create` depends on what you have:
 | [Several Conda packages, or a Conda file](#from-a-group-of-conda-packages) | `create -n <name> <packages>`<br>`create -f environment.yml` |
 | [A downloaded app](#from-a-downloaded-app) | `create -n <name> --from <file>` |
 | [Your own build recipe](#from-a-build-recipe) | `create -f build.sh` |
-| [A definition file or an image](#from-a-definition-file-or-a-sif-image) | `create -f image.def`<br>`create --from docker://...` |
+| [A definition file or an image](#from-a-definition-file-or-a-docker-image) | `create -f image.def`<br>`create --from docker://...` |
 
 ### From a name
 
@@ -289,18 +289,16 @@ When none of the above fits, you can write the build steps yourself in a [build 
 condatainer create -f build.sh
 ```
 
-### From a definition file or a SIF image
+### From a definition file or a Docker image
 
-You can also build an overlay from the files that Apptainer and Singularity use: a **definition file** (`.def`), which describes how to build an image, or a **SIF** image (`.sif`, Singularity Image Format). `-f` takes a file or a sandbox directory, and `--from` takes an image URI:
+You can also build an overlay from a **definition file** (`.def`), which describes how Apptainer or Singularity builds an image, or from an image in a registry such as Docker Hub. `-f` takes the file, and `--from` takes the address of the image:
 
 ```bash
 condatainer create -f image.def     # Definition file
-condatainer create -f image.sif     # SIF image
-condatainer create -f my-sandbox/   # Sandbox directory
 condatainer create -p ./ubuntu --from docker://ubuntu:24.04
 ```
 
-An image URI starts with a scheme such as `docker://`. It needs a destination name (`-n`) or prefix (`-p`).
+The address of an image starts with a scheme such as `docker://`. It needs a destination name (`-n`) or prefix (`-p`).
 
 ### Where it goes
 

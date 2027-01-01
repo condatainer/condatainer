@@ -114,7 +114,7 @@ func runOverlayCreate(cmd *cobra.Command, args []string) {
 		FilesystemType: "ext3",
 	}
 
-	pkgs, err := overlayInitPackages(envFile, packages)
+	pkgs, binds, err := overlayInitPackages(envFile, packages)
 	if err != nil {
 		ExitWithError("%v", err)
 	}
@@ -134,7 +134,7 @@ func runOverlayCreate(cmd *cobra.Command, args []string) {
 		ExitWithError("%v", err)
 	}
 	condaIO := exec.IO{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
-	if err := exec.CreateCondaOverlay(cmd.Context(), opts, pkgs, "", fakeroot, condaIO); err != nil {
+	if err := exec.CreateCondaOverlay(cmd.Context(), opts, pkgs, binds, "", fakeroot, condaIO); err != nil {
 		undoParent()
 		if errors.Is(err, context.Canceled) || errors.Is(cmd.Context().Err(), context.Canceled) {
 			utils.PrintWarning("Overlay creation cancelled.")
@@ -166,22 +166,32 @@ func onePathBeforeDash(cmd *cobra.Command, args []string) error {
 
 // overlayInitPackages is the install request for a new overlay: the arguments
 // for 'condatainer env install', or nil when Conda is set up on first install.
-// An environment file is checked to exist and to be a Conda file.
-func overlayInitPackages(envFile string, packages []string) ([]string, error) {
+//   - An environment file is checked to exist and to be a Conda file.
+//   - It is bound read-only, since its folder can be one the container does not see.
+func overlayInitPackages(envFile string, packages []string) (pkgs, binds []string, err error) {
 	if envFile == "" {
-		return packages, nil
+		return packages, nil, nil
 	}
 	absEnvFile, err := filepath.Abs(envFile)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get absolute path of environment file: %w", err)
+		return nil, nil, fmt.Errorf("failed to get absolute path of environment file: %w", err)
 	}
 	if err := utils.CheckFile(absEnvFile); err != nil {
-		return nil, fmt.Errorf("environment file %s %w", absEnvFile, err)
+		return nil, nil, fmt.Errorf("environment file %s %w", absEnvFile, err)
 	}
 	if !utils.IsCondaFile(absEnvFile) {
-		return nil, fmt.Errorf("environment file must be .yml/.yaml or an explicit spec file (.txt)")
+		return nil, nil, fmt.Errorf("environment file must be .yml/.yaml or an explicit spec file (.txt)")
 	}
-	return []string{"-f", absEnvFile}, nil
+	files := []string{absEnvFile}
+	if real, err := filepath.EvalSymlinks(absEnvFile); err == nil && real != absEnvFile {
+		files = append(files, real) // a link in a folder the container sees leads there
+	}
+	for _, file := range files {
+		if !strings.ContainsAny(file, ",:") { // a bind cannot carry them
+			binds = append(binds, file+":"+file+":ro")
+		}
+	}
+	return []string{"-f", absEnvFile}, binds, nil
 }
 
 // describeOverlayInit announces what a new overlay at path will install.

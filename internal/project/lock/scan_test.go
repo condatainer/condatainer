@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -327,6 +328,23 @@ func TestScanDoesNotFollowSymlinks(t *testing.T) {
 		if script != "keep.sh" {
 			t.Errorf("scanned a symlink: %s", script)
 		}
+	}
+}
+
+func TestALinkedRootIsRead(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "run.sh", "#!/bin/bash\n#DEP: samtools/1.22\n")
+	write(t, root, "old/run.sh", "#!/bin/bash\n")
+	write(t, root, ".gitignore", "old/\n")
+	link := filepath.Join(t.TempDir(), "proj")
+	if err := os.Symlink(root, link); err != nil {
+		t.Fatal(err)
+	}
+	if got := scan(t, link).Scripts; !slices.Equal(got, []string{"run.sh"}) {
+		t.Errorf("scripts = %q, want run.sh", got)
+	}
+	if rules, err := ListIgnored(link, nil); err != nil || len(rules) != 1 || rules[0].Path != "old/" {
+		t.Errorf("ignored = %+v, %v, want old/", rules, err)
 	}
 }
 

@@ -300,7 +300,7 @@ func TestCompletedExtensionsAreAccepted(t *testing.T) {
 		{"imgExts", imgExts, utils.IsImg},
 		{"sqfExts", sqfExts, utils.IsSqf},
 		{"condaFileExts", condaFileExts, utils.IsCondaFile},
-		{"recipeFileExts", recipeFileExts, func(p string) bool { return isExternalBuildFile(p) || isForeignRoot(p) }},
+		{"recipeFileExts", recipeFileExts, isExternalBuildFile},
 	} {
 		for _, ext := range tc.exts {
 			if !tc.accepted("a." + ext) {

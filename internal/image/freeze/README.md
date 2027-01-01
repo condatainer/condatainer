@@ -5,8 +5,8 @@
 - Freeze and unfreeze run on the host with `mksquashfs`, `mke2fs`, `debugfs` and `unsquashfs`. No base image.
 - Reading an image without mounting it needs nothing more.
 - `Unfreeze` needs a live mount, because `mke2fs -d` finds whiteout device nodes through `stat()`. An unprivileged `unsquashfs -d` cannot create them at all.
-- Packing an image in place and reading a `.sif` need a mount too.
-- Every mount is `MountedRun`, which runs them in one apptainer job. `internal/build` reuses it to read a `.sif`.
+- Packing an image in place needs a mount too.
+- Every mount is `MountedRun`, which runs them in one apptainer job.
 
 ## The apptainer job
 

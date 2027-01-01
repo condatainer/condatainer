@@ -18,7 +18,6 @@ import (
 	"github.com/condatainer/condatainer/internal/conda"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image"
-	"github.com/condatainer/condatainer/internal/image/tool"
 	"github.com/condatainer/condatainer/internal/module"
 	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/runtime/apptainer"
@@ -155,7 +154,7 @@ var createCmd = &cobra.Command{
 What to build from:
   samtools/1.22     A recipe, or else a Conda package
   -n NAME pkg pkg   Several Conda packages in one overlay
-  -f FILE           A Conda file, a script, a definition or a .sif image
+  -f FILE           A Conda file, a script or a definition
   --from SOURCE     An image such as docker://ubuntu:24.04, or a downloaded app
   --needed-by FILE  Everything your scripts declare
 
@@ -213,7 +212,7 @@ For the scripts of a project, use project restore, not --needed-by.`,
 		if err := checkCondaInputs(); err != nil {
 			ExitWithError("%v", err)
 		}
-		if createFile != "" && !utils.IsSandboxDir(createFile) {
+		if createFile != "" {
 			if err := utils.CheckFile(createFile); err != nil {
 				ExitWithError("--file: %s %v", createFile, err)
 			}
@@ -353,7 +352,7 @@ func init() {
 	createFlagSet = f
 	f.StringVarP(&createName, "name", "n", "", "Name of the overlay, such as app/1.2 (with --prefix: the name recorded in it)")
 	f.StringVarP(&createPrefix, "prefix", "p", "", "Write the overlay to this file, with or without .sqf")
-	f.StringVarP(&createFile, "file", "f", "", "Build from this file: .yml or .txt (Conda), .sh, .def, .sif, or a sandbox directory")
+	f.StringVarP(&createFile, "file", "f", "", "Build from this file: .yml or .txt (Conda), .sh or .def")
 	f.StringVar(&createDesc, "desc", "", "Description of the overlay (Conda package, --name or --prefix)")
 	f.StringVar(&createFrom, "from", "", "Build from an image URI, or an archive or program (a link or a file)")
 	f.StringSliceVar(&createBin, "bin", nil, "With --from archive, programs to put on PATH, e.g. app,'tool*' (default all)")
@@ -1014,48 +1013,6 @@ func isExternalBuildFile(path string) bool {
 		strings.HasSuffix(path, ".def")
 }
 
-// isForeignRoot reports whether path is an already-built container root — a
-// .sif or an Apptainer sandbox directory — that FromForeignRoot packs
-// directly rather than handing to Apptainer's own build.
-func isForeignRoot(path string) bool {
-	return utils.IsSif(path) || utils.IsSandboxDir(path)
-}
-
-// buildForeignSource imports a .sif or sandbox directory into targetPrefix,
-// exiting on failure. outputDir holds the image and its scratch space.
-func buildForeignSource(ctx context.Context, targetPrefix, source, outputDir string) {
-	bo, err := build.FromForeignRoot(ctx, targetPrefix, source, outputDir, createUpdate, sourceBuildOptions()...)
-	if err != nil {
-		if errors.Is(err, tool.ErrCorrupt) {
-			ExitWithError("cannot import %s: it is not a readable .sif image", utils.WorkingPath(source))
-		}
-		ExitWithError("cannot import %s: %v", utils.WorkingPath(source), err)
-	}
-	applyStoreOverflow(bo)
-	if err := checkUpdate(bo.NameVersion(), bo.TargetOverlayPath()); err != nil {
-		ExitWithError("%v", err)
-	}
-
-	graph, err := build.NewBuildGraph(ctx, []*build.BuildObject{bo}, outputDir,
-		scheduler.Enabled(), createUpdate)
-	if err != nil {
-		ExitWithError("cannot plan the build: %v", err)
-	}
-	if err := graph.CheckInputOverrides(); err != nil {
-		ExitWithError("%v", err)
-	}
-	steps := graph.Plan()
-	if createDryRun {
-		reportCreatePlan(steps)
-		return
-	}
-	showPlan(steps)
-	if err := inPrefixFolder(func() error { return graph.Run(ctx) }); err != nil {
-		exitOnBuildError(err)
-	}
-	finishBuild(graph, builtCount(steps))
-}
-
 // applyStoreOverflow marks a build to be filed under its identity when --store
 // was given.
 func applyStoreOverflow(bo *build.BuildObject) {
@@ -1188,17 +1145,13 @@ func runCreateWithName(ctx context.Context, packages []string) {
 	// A script or definition is not a conda input. It builds the same way --prefix
 	// builds one, targeting the managed images dir instead of a path the user typed.
 	if createFile != "" && !utils.IsCondaFile(createFile) {
-		if !isForeignRoot(createFile) && !isExternalBuildFile(createFile) {
-			ExitWithError("%s is not a .yml, .yaml, .txt, .sh, .bash, .def or .sif file, or a sandbox directory", createFile)
+		if !isExternalBuildFile(createFile) {
+			ExitWithError("%s is not a .yml, .yaml, .txt, .sh, .bash or .def file", createFile)
 		}
 		absFile, _ := filepath.Abs(createFile)
 		targetPrefix := filepath.Join(imagesDir, strings.ReplaceAll(normalizedName, "/", "--"))
-		if isForeignRoot(createFile) {
-			buildForeignSource(ctx, targetPrefix, absFile, imagesDir)
-		} else {
-			buildExternalSource(ctx, targetPrefix, absFile, strings.HasSuffix(createFile, ".def"), imagesDir,
-				[]string{"--name", createName, "--file", absFile})
-		}
+		buildExternalSource(ctx, targetPrefix, absFile, strings.HasSuffix(createFile, ".def"), imagesDir,
+			[]string{"--name", createName, "--file", absFile})
 		return
 	}
 
@@ -1240,17 +1193,13 @@ func runCreateWithPrefix(ctx context.Context) {
 			ExitWithError("%s: %v", createFile, err)
 		}
 		buildObject(ctx, bo)
-	} else if isForeignRoot(createFile) {
-		// Already-built .sif or sandbox directory
-		absFile, _ := filepath.Abs(createFile)
-		buildForeignSource(ctx, absPrefix, absFile, outputDir)
 	} else if isExternalBuildFile(createFile) {
 		// Shell script or apptainer def file
 		absFile, _ := filepath.Abs(createFile)
 		buildExternalSource(ctx, absPrefix, absFile, strings.HasSuffix(createFile, ".def"), outputDir,
 			prefixJobArgs(absPrefix, absFile))
 	} else {
-		ExitWithError("%s is not a .yml, .yaml, .txt, .sh, .bash, .def or .sif file, or a sandbox directory", createFile)
+		ExitWithError("%s is not a .yml, .yaml, .txt, .sh, .bash or .def file", createFile)
 	}
 }
 
@@ -1285,11 +1234,11 @@ func runCreateFromSource(ctx context.Context) {
 	isRemote := strings.Contains(source, "://")
 	if !isRemote {
 		source, _ = filepath.Abs(source)
-		if err := utils.CheckFile(source); err != nil && !utils.IsSandboxDir(source) {
+		if err := utils.CheckFile(source); err != nil {
 			ExitWithError("--from: %s %v", createFrom, err)
 		}
-		if isForeignRoot(source) || isExternalBuildFile(source) {
-			ExitWithError("--from does not take a script, a definition, a .sif or a sandbox: use --file %s", createFrom)
+		if isExternalBuildFile(source) {
+			ExitWithError("--from does not take a script or a definition: use --file %s", createFrom)
 		}
 	}
 

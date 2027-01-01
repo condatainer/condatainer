@@ -20,8 +20,7 @@ func TestSynthesizeDefFromURI(t *testing.T) {
 	tmpDir := t.TempDir()
 
 	// Apptainer stores exactly these bytes at /.singularity.d/Singularity when
-	// it builds the same URI, so an image imported from such a build derives the
-	// same recipe digest. Hashing is over the comment-stripped def, which is why
+	// it builds the same URI. Hashing is over the comment-stripped def, which is why
 	// the headers are absent here and the trailing blank line is not.
 	t.Run("docker URI matches what Apptainer synthesizes", func(t *testing.T) {
 		path, err := synthesizeDefFromURI("docker://ubuntu:22.04", tmpDir)

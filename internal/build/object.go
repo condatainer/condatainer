@@ -176,10 +176,6 @@ type BuildObject struct {
 	buildTools         meta.BuildTools
 	// apptainerBin is the apptainer the build's container step ran under, kept for the tools it records.
 	apptainerBin apptainer.Bin
-
-	// foreignRoot is set only by FromForeignRoot: a .sif or sandbox directory
-	// condatainer did not build, packed by buildForeign instead of buildDef.
-	foreignRoot *foreignRoot
 }
 
 // embeddedFile is one rebuild source staged into /.cnt and named by
@@ -247,7 +243,7 @@ func (b *BuildObject) SetStoreOverflow(v bool) { b.storeOverflow = v }
 // create arguments that rebuild it, such as --name n --file f, and replace the name
 // a catalog build is re-run by. A scheme:// source, an import and a Conda build stay local.
 func (b *BuildObject) SetJobArgs(args []string) {
-	defFile := b.buildType == BuildTypeDef && b.foreignRoot == nil && !strings.Contains(b.buildSource, "://")
+	defFile := b.buildType == BuildTypeDef && !strings.Contains(b.buildSource, "://")
 	if (b.buildType != BuildTypeScript && !defFile) || len(args) == 0 {
 		return
 	}
@@ -316,9 +312,6 @@ func (b *BuildObject) dispatch(ctx context.Context, buildDeps bool) error {
 	case BuildTypeConda:
 		return b.buildConda(ctx)
 	case BuildTypeDef:
-		if b.foreignRoot != nil {
-			return b.buildForeign(ctx)
-		}
 		return b.buildDef(ctx)
 	default: // BuildTypeScript
 		return b.buildScript(ctx, buildDeps)

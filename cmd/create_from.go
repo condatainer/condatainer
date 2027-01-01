@@ -21,7 +21,7 @@ func fromArchive(source string) bool {
 	if scheme, _, ok := strings.Cut(source, "://"); ok {
 		return scheme == "http" || scheme == "https"
 	}
-	return !isExternalBuildFile(source) && !isForeignRoot(source)
+	return !isExternalBuildFile(source)
 }
 
 // checkFromFlags refuses the arguments and flags --from does not take, and --bin where nothing is unpacked.

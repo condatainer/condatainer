@@ -43,7 +43,7 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
   - A build's declaration becomes an edge in an artifact that must mean the same thing on another machine, and a path is neither resolvable there nor a key anything can regenerate.
 - `recipe.CheckDeps` holds both rules. A catalog recipe's build, `FromExternalSource` and `source lint` call it, never `run` or `create --needed-by`.
 - Reading a recipe does not apply them. The type a recipe reads as depends on its source path, and a recipe embedded in an artifact is read without one.
-- A `.sif` is a root-only, literal-path reference. It never stacks and carries no build identity.
+- A `.sif` is a root-only, literal-path reference. It never stacks and carries no build identity. `create` does not turn one into an overlay, since it runs as it is.
 
 ## `#TARGET:` names the artifact
 
@@ -194,7 +194,7 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - A Conda file with pip packages has no predicted identity, since a solve does not report them. It is built, and the finished build is compared.
 - Resolution never fails a build. An unreachable registry records `unrecorded` and warns, so a login node behind a proxy can still build.
 - A bootstrap with no upstream (`scratch`, `localimage`, `debootstrap`) records nothing, which stays distinguishable from `unrecorded`.
-- A `scheme://` build synthesizes a definition, which becomes the recipe, so an image built here and a foreign one from the same URI share a recipe digest.
+- A `scheme://` build synthesizes a definition, which becomes the recipe, so two images from the same URI share a recipe digest.
 
 ## Prepared output
 
@@ -219,15 +219,6 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - Packing runs on the host. Conda runs through the `internal/libexec` toolchain, not what the root carries.
 - A `.def` build bootstraps its own root. Any `.def` may become someone's root, so each checks its sandbox for `/bin/bash`, asked of the container because `command -v` answers with the PATH it will run under.
 - The default root is found across every image path, so a shared install's root is not rebuilt into the user's directory.
-
-## Importing a foreign root
-
-- `-f` also accepts a `.sif` or an Apptainer sandbox. It is a separate constructor from a definition build, since there is nothing left to fetch.
-- Identity comes from the root's own record, never a fresh resolve. A missing `org.opencontainers.image.base.digest` label records `unrecorded` and does not fail.
-- An import records the last stage only. The root is made of it, and Apptainer's labels name no other.
-- Only `docker://` and `oras://` roots import. The rest cannot be rebuilt on a fresh machine, or have a mirror-plus-version shape the identity model cannot represent. Without Apptainer's own fetch as a safety net, the import refuses explicitly.
-- Everything is repacked with `mksquashfs -all-root -no-xattrs`, because non-root ownership breaks unfreeze's single-identity mapping.
-- The architecture is read from the SIF header. A mismatch with the host refuses the import.
 
 ## Graph execution
 

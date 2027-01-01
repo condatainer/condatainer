@@ -133,7 +133,7 @@ func TestSidecarReadsUnsetLines(t *testing.T) {
 	}
 }
 
-// An unset removes the snapshot's variable and its note. Another overlay's variable of that name stays, and a name the snapshot does not set warns.
+// An unset removes the snapshot's variable and its note. Another overlay's variable of that name stays, and an unset with nothing to remove says nothing.
 func TestUnsetRemovesTheSnapshotsVariable(t *testing.T) {
 	dir := t.TempDir()
 	requireSquashfsTools(t)
@@ -152,15 +152,12 @@ func TestUnsetRemovesTheSnapshotsVariable(t *testing.T) {
 	if _, ok := notes["GOPATH"]; ok {
 		t.Errorf("notes = %v, want the snapshot's note for GOPATH removed", notes)
 	}
-	for _, want := range []string{"GOPATH of " + filepath.Base(snapshot) + " is removed", "unsets MISSING, which the snapshot does not set"} {
-		if !slices.ContainsFunc(diagnostics, func(d Diagnostic) bool { return strings.Contains(d.Message, want) }) {
-			t.Errorf("diagnostics = %v, want one with %q", diagnostics, want)
-		}
+	if len(diagnostics) != 1 || !strings.Contains(diagnostics[0].Message, "GOPATH of "+filepath.Base(snapshot)+" is removed") {
+		t.Errorf("diagnostics = %v, want only the removed GOPATH", diagnostics)
 	}
 
-	configs, _, diagnostics = CollectOverlayEnv([]string{img})
-	if len(configs) != 0 || !slices.ContainsFunc(diagnostics, func(d Diagnostic) bool { return strings.Contains(d.Message, "no snapshot is paired") }) {
-		t.Errorf("configs = %v, diagnostics = %v, want a warning that no snapshot is paired", configs, diagnostics)
+	if configs, _, diagnostics = CollectOverlayEnv([]string{img}); len(configs) != 0 || len(diagnostics) != 0 {
+		t.Errorf("with no snapshot: configs = %v, diagnostics = %v, want none", configs, diagnostics)
 	}
 }
 

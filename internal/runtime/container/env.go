@@ -404,11 +404,9 @@ func CollectOverlayEnv(paths []string) (map[string]string, map[string]string, []
 				return PairsWith(cleanOverlayPath(l.overlay), cleanOverlayPath(other.overlay))
 			})
 			if snapshot < 0 {
-				diagnostics = append(diagnostics, Diagnostic{Level: "warn", Message: fmt.Sprintf("%s.env unsets %s, but no snapshot is paired with it.", cleanOverlayPath(l.overlay), name)})
 				continue
 			}
 			if _, set := layers[snapshot].Configs[name]; !set {
-				diagnostics = append(diagnostics, Diagnostic{Level: "warn", Message: fmt.Sprintf("%s.env unsets %s, which the snapshot does not set.", cleanOverlayPath(l.overlay), name)})
 				continue
 			}
 			delete(layers[snapshot].Configs, name)

@@ -24,7 +24,7 @@ type Mount struct {
 //   - work is a bash fragment that sees each Path as a directory. It reads the mounts and starts no FUSE server itself.
 //   - binds are the host paths the mounts and work name, besides the mount paths' own directories. A path that does not exist yet stands for its parent.
 //   - The mounts are made in order, so a later one can name an earlier Path.
-//   - Exported so internal/build can read a .sif the same way.
+//   - The paths hold no links. realPath resolves one.
 func MountedRun(ctx context.Context, mounts []Mount, binds []string, work string, io execpkg.IO) error {
 	if len(mounts) == 0 {
 		return fmt.Errorf("nothing to mount")

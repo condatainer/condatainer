@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/condatainer/condatainer/internal/artifact/meta"
-	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image/ext3"
 	"github.com/condatainer/condatainer/internal/image/tool"
 	"github.com/condatainer/condatainer/internal/logging"
@@ -90,11 +89,11 @@ func Unfreeze(ctx context.Context, opts UnfreezeOptions) (UnfreezeResult, error)
 			ErrNotFrozen, opts.Artifact, m.BuildType)
 	}
 
-	artifact, err := filepath.Abs(opts.Artifact)
+	artifact, err := realPath(opts.Artifact)
 	if err != nil {
 		return UnfreezeResult{}, err
 	}
-	target, err := filepath.Abs(opts.Target)
+	target, err := realPath(opts.Target)
 	if err != nil {
 		return UnfreezeResult{}, err
 	}
@@ -126,9 +125,9 @@ func Unfreeze(ctx context.Context, opts UnfreezeOptions) (UnfreezeResult, error)
 
 	stageRoot := opts.StageDir
 	if stageRoot == "" {
-		stageRoot, err = config.EnsureTmpDir()
-	} else {
-		err = os.MkdirAll(stageRoot, 0o755)
+		stageRoot, err = jobScratch()
+	} else if err = os.MkdirAll(stageRoot, 0o755); err == nil {
+		stageRoot, err = realPath(stageRoot)
 	}
 	if err != nil {
 		return UnfreezeResult{}, fmt.Errorf("stage skeleton: %w", err)
@@ -240,7 +239,9 @@ func buildImage(ctx context.Context, opts UnfreezeOptions, artifact, target, sta
 		return err
 	}
 	// Even with -q it names a file it creates, on stdout.
-	script := "mke2fs " + utils.ShellWords(args) + " >/dev/null\n"
+	// mke2fs would make an empty image of a payload that is not mounted.
+	script := fmt.Sprintf("[ -n \"$(ls -A %[1]s)\" ] || { echo %[1]s is empty >&2; exit 1; }\n", utils.ShellWord(upper)) +
+		"mke2fs " + utils.ShellWords(args) + " >/dev/null\n"
 
 	owner := []string{"-o", fmt.Sprintf("uid=%d", opts.UID), "-o", fmt.Sprintf("gid=%d", opts.GID)}
 	mounts := []Mount{{Bin: squashfuse, Args: append(owner, artifact), Path: upper}}

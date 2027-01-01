@@ -1,7 +1,9 @@
 package freeze
 
 import (
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -86,5 +88,54 @@ func TestJobBindsLeaveTheHostEtcOut(t *testing.T) {
 		if _, err := os.Stat(f); err == nil && !slices.Contains(binds, f) {
 			t.Errorf("binds = %v, want %s bound as a file", binds, f)
 		}
+	}
+}
+
+// The job sees a link but not the folder it leads to, so every path is resolved first.
+func TestLinkedPathsReachTheJob(t *testing.T) {
+	requireSquashfs(t)
+	requireJob(t)
+	link := func(target string) string {
+		path := filepath.Join(artifactDir(t), filepath.Base(target))
+		if err := os.Symlink(target, path); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	img := newImage(t, "cd upper\nmkdir cnt_env")
+	writeInto(t, img, "/upper/cnt_env", "tool", "payload\n")
+
+	scratch := link(t.TempDir())
+	t.Setenv("CNT_TMPDIR", scratch)
+	sqf := freezeImage(t, link(img)).Path
+	if _, err := TreeIdentity(context.Background(), link(sqf)); err != nil {
+		t.Errorf("identity of a linked archive: %v", err)
+	}
+	// The link to the scratch folder is beside the new image, which the job sees.
+	res := unfreezeInto(t, link(sqf), UnfreezeOptions{Sparse: true, Target: filepath.Join(filepath.Dir(scratch), "env.img")})
+	if _, found := imgEntry(t, res.Path, "/upper/cnt_env", "tool"); !found {
+		t.Error("the payload did not come back")
+	}
+}
+
+func TestUnfreezeRefusesAnEmptyMount(t *testing.T) {
+	requireSquashfs(t)
+	requireJob(t)
+	stage, out := artifactDir(t), artifactDir(t)
+	for _, dir := range []string{"upper", "work", "empty"} {
+		if err := os.Mkdir(filepath.Join(stage, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sqf, target := filepath.Join(out, "empty.sqf"), filepath.Join(out, "env.img")
+	if said, err := exec.Command(hostTool(t, "mksquashfs"), filepath.Join(stage, "empty"), sqf, "-no-progress").CombinedOutput(); err != nil {
+		t.Fatalf("mksquashfs: %v\n%s", err, said)
+	}
+	opts := UnfreezeOptions{Sparse: true, UID: os.Getuid(), GID: os.Getgid()}
+	if err := buildImage(context.Background(), opts, sqf, target, stage, 16, 0); err == nil {
+		t.Error("an empty mount made an image")
+	}
+	if _, err := os.Stat(target); err == nil {
+		t.Error("the image stayed")
 	}
 }

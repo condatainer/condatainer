@@ -12,7 +12,6 @@ import (
 
 	"github.com/condatainer/condatainer/internal/artifact/key"
 	"github.com/condatainer/condatainer/internal/artifact/meta"
-	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/image/squashfs"
 	"github.com/condatainer/condatainer/internal/image/tool"
 	execpkg "github.com/condatainer/condatainer/internal/runtime/exec"
@@ -33,7 +32,11 @@ func TreeIdentity(ctx context.Context, artifact string) (meta.KeyRef, error) {
 		return meta.KeyRef{}, fmt.Errorf("locating condatainer binary: %w", err)
 	}
 
-	scratch, err := config.EnsureTmpDir()
+	source, err := realPath(artifact)
+	if err != nil {
+		return meta.KeyRef{}, err
+	}
+	scratch, err := jobScratch()
 	if err != nil {
 		return meta.KeyRef{}, fmt.Errorf("stage identity mount: %w", err)
 	}
@@ -45,7 +48,7 @@ func TreeIdentity(ctx context.Context, artifact string) (meta.KeyRef, error) {
 
 	work := fmt.Sprintf("%s _payload_key %s '' %d", utils.ShellQuote(self), utils.ShellQuote(mnt), runtime.GOMAXPROCS(0))
 	var stdout, stderr bytes.Buffer
-	err = MountedRun(ctx, []Mount{{Bin: squashfuse, Args: []string{artifact}, Path: mnt}}, []string{artifact, self}, work,
+	err = MountedRun(ctx, []Mount{{Bin: squashfuse, Args: []string{source}, Path: mnt}}, []string{source, self}, work,
 		execpkg.IO{Stdout: &stdout, Stderr: &stderr})
 	if err != nil {
 		return meta.KeyRef{}, fmt.Errorf("read %s to identify it: %w: %s", artifact, err, stderr.String())

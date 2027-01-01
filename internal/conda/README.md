@@ -84,4 +84,8 @@
   - Two Git commits can have one version, and they do not replace each other.
   - The link alone decides, not how the package was asked for. A restore asks for every package by its link, and must write the same file.
 - A package from a local path has no line that another machine can use, so the build records neither list.
+- Micromamba skips the lines, so CondaTainer runs pip for them after it, in a build and in `env install`.
+  - `--no-deps`, since the list already has every package.
+  - pip checks the SHA-256 in a link, and Micromamba the one after a Conda link.
+  - Micromamba exits with 0 when a person answers "no". pip runs only when the Conda packages of the list are there.
 - A package compiled at the install can differ between machines and keep its identity.

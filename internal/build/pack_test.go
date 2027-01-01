@@ -400,7 +400,7 @@ func TestShellCommandsKeepEachValueOneWord(t *testing.T) {
 		{list, []string{"/cnt/x", "python>=3.10,<3.12", "samtools=1.21", "numpy[build=*]"}},
 		{file, []string{"/cnt/x", "-f", envFile}},
 	} {
-		cmd, _, err := tc.b.buildCreateCmd("/cnt/x")
+		cmd, _, err := tc.b.buildCreateCmd("/cnt/x", t.TempDir())
 		if err != nil {
 			t.Fatal(err)
 		}

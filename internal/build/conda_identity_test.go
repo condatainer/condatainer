@@ -113,3 +113,27 @@ func TestCondaBuildRecordsThePipPackages(t *testing.T) {
 		t.Errorf("a local wheel was recorded: %q %+v", explicit, keys)
 	}
 }
+
+// Micromamba gets the Conda packages of a list, and pip the others.
+func TestABuildFromAListInstallsItsPipPackages(t *testing.T) {
+	withProvisionedLibexec(t)
+	b := condaFileBuild(t, "list.txt", "@CONDATAINER-EXPLICIT\n"+solvedPython.URL+"\npip cowsay==6.1\n")
+	if err := os.MkdirAll(b.ws.TmpDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	opts, err := b.condaInstallExecOpts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := opts.Command[len(opts.Command)-1]
+	create, pip := strings.Index(script, " create "), strings.Index(script, " pip ")
+	if create < 0 || pip < create {
+		t.Errorf("pip should run after Micromamba:\n%s", script)
+	}
+	if got, err := os.ReadFile(filepath.Join(b.ws.TmpDir, condaListName)); err != nil || string(got) != "@EXPLICIT\n"+solvedPython.URL+"\n" || !strings.Contains(script, condaListName) {
+		t.Errorf("the list for Micromamba = %q (%v)", got, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(b.ws.TmpDir, pipListName)); err != nil || string(got) != "cowsay==6.1\n" {
+		t.Errorf("the list for pip = %q (%v)", got, err)
+	}
+}

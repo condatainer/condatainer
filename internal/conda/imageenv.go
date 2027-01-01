@@ -20,8 +20,8 @@ import (
 // ErrNoCondaMeta reports an image without a Conda environment at the place that was read.
 var ErrNoCondaMeta = errors.New("no Conda environment")
 
-// ImageEnvironment is the Conda environment in an image, or in an .img and the snapshot under it.
-type ImageEnvironment struct {
+// EnvironmentRecord is what the files of a Conda environment say about it.
+type EnvironmentRecord struct {
 	Installed
 	// Priority is the channel order: that of the environment's .condarc, after the channels that only a package names.
 	// A channel given with -c for one install is among the latter, and it came first in that install.
@@ -32,7 +32,7 @@ type ImageEnvironment struct {
 
 // ReadImageEnvironment reads the environment at prefix in the images of layers, the lowest first, without a mount.
 //   - A .sqf can only be the lowest. An .img goes on top of it as it does in a container, with what it deletes.
-func ReadImageEnvironment(ctx context.Context, prefix string, layers ...string) (*ImageEnvironment, error) {
+func ReadImageEnvironment(ctx context.Context, prefix string, layers ...string) (*EnvironmentRecord, error) {
 	scratch, err := config.EnsureTmpDir()
 	if err != nil {
 		return nil, err
@@ -67,7 +67,13 @@ func ReadImageEnvironment(ctx context.Context, prefix string, layers ...string) 
 	if _, err := fs.Stat(env, "conda-meta"); err != nil {
 		return nil, fmt.Errorf("%w at /%s in %s", ErrNoCondaMeta, prefix, filepath.Base(layers[len(layers)-1]))
 	}
-	out := &ImageEnvironment{Specs: []string{}}
+	return ReadEnvironment(env)
+}
+
+// ReadEnvironment reads the environment whose files are env.
+func ReadEnvironment(env fs.FS) (*EnvironmentRecord, error) {
+	out := &EnvironmentRecord{Specs: []string{}}
+	var err error
 	if out.Installed, err = ReadInstalled(env, nil); err != nil {
 		return nil, err
 	}

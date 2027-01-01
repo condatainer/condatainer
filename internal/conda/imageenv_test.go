@@ -44,7 +44,7 @@ func writeEnvironment(t *testing.T, dir string, conda, pip []string) {
 }
 
 // names lists the packages of env, those of pip after a +.
-func names(env *ImageEnvironment) string {
+func names(env *EnvironmentRecord) string {
 	var out []string
 	for _, p := range env.Packages {
 		out = append(out, p.Name)

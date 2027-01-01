@@ -21,8 +21,7 @@ var exportCmd = &cobra.Command{
 	Short: "Export the package list of a Conda overlay",
 	Long: `Export the package list of an overlay's Conda environment.
 
-- It takes an environment overlay (env.img), a frozen one (env.sqf), or an
-  installed overlay that was built with Conda, such as samtools/1.22.
+- Takes an environment overlay, or a module overlay built with Conda.
 - The list has the packages from Conda and from pip.
 - With packages from pip, the explicit list (-e) is only for condatainer.
   Give conda and micromamba the environment.yml.
@@ -44,12 +43,28 @@ func init() {
 	// instead of cobra's alphabetical sort.
 	exportCmd.Flags().SortFlags = false
 	exportCmd.Flags().StringP("prefix", "p", "", "Write <prefix>.yml, or <prefix>.txt with -e")
-	exportCmd.Flags().BoolP("explicit", "e", false, "Write an explicit spec, the exact list of package files")
-	exportCmd.Flags().Bool("no-md5", false, "Leave out the checksums of an explicit spec")
-	exportCmd.Flags().Bool("no-build", false, "Leave out the build strings")
-	exportCmd.Flags().Bool("no-builds", false, "Same as --no-build")
-	exportCmd.Flags().Bool("channel-subdir", false, "Add the channel and platform to each package")
-	exportCmd.Flags().Bool("from-history", false, "Only the packages you asked for, not their dependencies")
+	addExportFormatFlags(exportCmd)
+}
+
+// addExportFormatFlags declares the flags that exportFormatOf reads.
+func addExportFormatFlags(cmd *cobra.Command) {
+	cmd.Flags().BoolP("explicit", "e", false, "Write an explicit spec, the exact list of package files")
+	cmd.Flags().Bool("no-md5", false, "Leave out the checksums of an explicit spec")
+	cmd.Flags().Bool("no-build", false, "Leave out the build strings")
+	cmd.Flags().Bool("no-builds", false, "Same as --no-build")
+	cmd.Flags().Bool("channel-subdir", false, "Add the channel and platform to each package")
+	cmd.Flags().Bool("from-history", false, "Only the packages you asked for, not their dependencies")
+}
+
+func exportFormatOf(cmd *cobra.Command) exportFormat {
+	ResolveFlagAlias(cmd, "no-build", "no-builds")
+	var format exportFormat
+	format.explicit, _ = cmd.Flags().GetBool("explicit")
+	format.noChecksums, _ = cmd.Flags().GetBool("no-md5")
+	format.noBuilds, _ = cmd.Flags().GetBool("no-build")
+	format.channelSubdir, _ = cmd.Flags().GetBool("channel-subdir")
+	format.fromHistory, _ = cmd.Flags().GetBool("from-history")
+	return format
 }
 
 // resolveOverlayArg resolves an overlay argument to an absolute path: an installed
@@ -141,6 +156,29 @@ type exportFormat struct {
 	explicit, noChecksums, noBuilds, channelSubdir, fromHistory bool
 }
 
+// write returns the list of env in the requested form, which finish completes.
+func (format exportFormat) write(env *conda.EnvironmentRecord) ([]byte, error) {
+	if format.explicit {
+		return env.Explicit()
+	}
+	opts := conda.EnvironmentOptions{Builds: !format.noBuilds, Subdirs: format.channelSubdir}
+	if format.fromHistory {
+		opts.Specs = env.Specs
+	}
+	return env.Environment(env.Priority, opts)
+}
+
+// finish gives a list the form that a person gets.
+func (format exportFormat) finish(list []byte) []byte {
+	if !format.explicit {
+		return list
+	}
+	if format.noChecksums {
+		list = conda.WithoutChecksums(list)
+	}
+	return conda.ForExport(list)
+}
+
 // write returns the list of the environment.
 //   - A module keeps the lists of its build, which are given as they are. They leave out the history and the platforms, which are read from its files.
 func (src exportSource) write(ctx context.Context, format exportFormat) ([]byte, error) {
@@ -159,30 +197,14 @@ func (src exportSource) write(ctx context.Context, format exportFormat) ([]byte,
 		if err != nil {
 			return nil, err
 		}
-		if format.explicit {
-			list, err = env.Explicit()
-		} else {
-			opts := conda.EnvironmentOptions{Builds: !format.noBuilds, Subdirs: format.channelSubdir}
-			priority := env.Priority
-			if src.recorded != nil {
-				opts.Builds, priority = false, src.recorded.Build.Channels
-			}
-			if format.fromHistory {
-				opts.Specs = env.Specs
-			}
-			list, err = env.Environment(priority, opts)
+		if src.recorded != nil {
+			format.noBuilds, env.Priority = true, src.recorded.Build.Channels
 		}
-		if err != nil {
+		if list, err = format.write(env); err != nil {
 			return nil, err
 		}
 	}
-	if format.explicit && format.noChecksums {
-		list = conda.WithoutChecksums(list)
-	}
-	if format.explicit {
-		list = conda.ForExport(list)
-	}
-	return list, nil
+	return format.finish(list), nil
 }
 
 // runExportOverlay lists the packages of an overlay's Conda environment, read from its files without a container.
@@ -196,14 +218,8 @@ func runExportOverlay(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	ResolveFlagAlias(cmd, "no-build", "no-builds")
 	prefix, _ := cmd.Flags().GetString("prefix")
-	var format exportFormat
-	format.explicit, _ = cmd.Flags().GetBool("explicit")
-	format.noChecksums, _ = cmd.Flags().GetBool("no-md5")
-	format.noBuilds, _ = cmd.Flags().GetBool("no-build")
-	format.channelSubdir, _ = cmd.Flags().GetBool("channel-subdir")
-	format.fromHistory, _ = cmd.Flags().GetBool("from-history")
+	format := exportFormatOf(cmd)
 
 	// Extension follows the export format: an explicit spec (.txt) or YAML.
 	ext := ".yml"

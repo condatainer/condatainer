@@ -24,7 +24,6 @@ type Header struct {
 	Slots    []mount.Decl    // #SLOT:, in the order written
 	Binds    []string        // #BIND:, as written; a $VAR is filled in where the container starts
 	Writable bool            // #WRITABLE:
-	Fakeroot bool            // #FAKEROOT:
 	// Job is #NCPU: to #ACCOUNT:, which the scheduler compares with the native directives and chooses from.
 	Job jobrequest.Request
 }
@@ -37,7 +36,6 @@ type header struct {
 	jobrequest.RunResources
 	jobrequest.Control
 	Writable                notation.Flag `key:"#WRITABLE" doc:"Mounts '.img' overlays writable. Written bare or as 'true'. 'false' leaves it off. An array job cannot use it."`
-	Fakeroot                notation.Flag `key:"#FAKEROOT" doc:"Runs with fakeroot privileges. Written bare or as 'true'. 'false' leaves it off."`
 	autoupdate.UpdateHeader `notation:"ignore"`
 }
 
@@ -120,7 +118,7 @@ func parse(text []byte) (Header, notation.Notes, problems) {
 	notes.Warnings = append(notes.Warnings, warns...)
 	p.decoded(headerErr)
 
-	out := Header{Desc: h.Desc, Writable: bool(h.Writable), Fakeroot: bool(h.Fakeroot),
+	out := Header{Desc: h.Desc, Writable: bool(h.Writable),
 		Job: jobrequest.Request{Resources: h.RunResources, Control: h.Control}}
 	for _, line := range h.Deps {
 		dep, err := line.Read()

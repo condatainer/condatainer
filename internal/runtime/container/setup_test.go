@@ -520,59 +520,44 @@ func ownedImage(t *testing.T, uid int) string {
 	return path
 }
 
-func TestAutoEnableFakeroot(t *testing.T) {
+func TestCheckImageOwner(t *testing.T) {
 	me := os.Getuid()
 	other := me + 1
-
-	t.Run("files owned by root enable fakeroot", func(t *testing.T) {
-		fakeroot, diagnostics, err := AutoEnableFakeroot(ownedImage(t, 0), true, false)
-		if err != nil || !fakeroot || len(diagnostics) != 1 || diagnostics[0].Level != "note" {
-			t.Errorf("got (%v, %v, %v), want fakeroot with one note", fakeroot, diagnostics, err)
-		}
-	})
-	t.Run("files owned by the user are left alone", func(t *testing.T) {
-		if me == 0 {
-			t.Skip("root owns them as root")
-		}
-		fakeroot, diagnostics, err := AutoEnableFakeroot(ownedImage(t, me), true, false)
-		if err != nil || fakeroot || diagnostics != nil {
-			t.Errorf("got (%v, %v, %v), want no change", fakeroot, diagnostics, err)
-		}
-	})
-	t.Run("files owned by another uid are refused", func(t *testing.T) {
-		img := ownedImage(t, other)
-		_, _, err := AutoEnableFakeroot(img, true, false)
-		if !errors.Is(err, ErrImageOwner) {
-			t.Fatalf("error = %v, want ErrImageOwner", err)
-		}
-		for _, want := range []string{fmt.Sprintf("uid %d", other), "overlay chown " + img} {
-			if !strings.Contains(err.Error(), want) {
-				t.Errorf("error %q should contain %q", err, want)
+	notImage := filepath.Join(t.TempDir(), "env.img")
+	if err := os.WriteFile(notImage, []byte("not ext3"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name     string
+		img      string
+		writable bool
+		refused  string // the owner the error names, or "" when the image opens
+	}{
+		{"the user", ownedImage(t, me), true, ""},
+		{"another uid", ownedImage(t, other), true, fmt.Sprintf("uid %d", other)},
+		{"another uid, read-only", ownedImage(t, other), false, ""},
+		{"an owner that cannot be read", notImage, true, ""},
+	}
+	if me != 0 {
+		cases = append(cases, struct {
+			name     string
+			img      string
+			writable bool
+			refused  string
+		}{"root", ownedImage(t, 0), true, "belong to root"})
+	}
+	for _, c := range cases {
+		err := CheckImageOwner(c.img, c.writable)
+		if c.refused == "" {
+			if err != nil {
+				t.Errorf("%s: %v, want no error", c.name, err)
 			}
+			continue
 		}
-	})
-	t.Run("explicit fakeroot is not checked", func(t *testing.T) {
-		fakeroot, diagnostics, err := AutoEnableFakeroot(ownedImage(t, other), true, true)
-		if err != nil || !fakeroot || diagnostics != nil {
-			t.Errorf("got (%v, %v, %v), want fakeroot kept", fakeroot, diagnostics, err)
+		if !errors.Is(err, ErrImageOwner) || !strings.Contains(err.Error(), c.refused) || !strings.Contains(err.Error(), "overlay chown "+c.img) {
+			t.Errorf("%s: %v, want ErrImageOwner naming %q and overlay chown", c.name, err, c.refused)
 		}
-	})
-	t.Run("a read-only run is not checked", func(t *testing.T) {
-		fakeroot, diagnostics, err := AutoEnableFakeroot(ownedImage(t, other), false, false)
-		if err != nil || fakeroot || diagnostics != nil {
-			t.Errorf("got (%v, %v, %v), want no change", fakeroot, diagnostics, err)
-		}
-	})
-	t.Run("an owner that cannot be read is left alone", func(t *testing.T) {
-		notImage := filepath.Join(t.TempDir(), "env.img")
-		if err := os.WriteFile(notImage, []byte("not ext3"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		fakeroot, diagnostics, err := AutoEnableFakeroot(notImage, true, false)
-		if err != nil || fakeroot || diagnostics != nil {
-			t.Errorf("got (%v, %v, %v), want no change", fakeroot, diagnostics, err)
-		}
-	})
+	}
 }
 
 // A :ro or :rw typed on an .img decides the lock it needs and the mode reported, over WritableImg.

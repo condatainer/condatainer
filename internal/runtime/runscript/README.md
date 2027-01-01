@@ -3,7 +3,7 @@
 Reads the header block of a script `run` executes.
 
 - A run script has one model, `Header`, read by one `notation.DecodeHeader`. `run`, `create --needed-by`, the project scan and the dry run all read it, so they cannot disagree about a file.
-- It reads `#DESC:`, `#WRITABLE:` and `#FAKEROOT:`, and embeds the parts the other headers belong to: `mount.RunHeader` for `#DEP:`, `#SLOT:` and `#BIND:`, and `jobrequest`'s `RunResources` and `Control` for the job headers.
+- It reads `#DESC:` and `#WRITABLE:`, and embeds the parts the other headers belong to: `mount.RunHeader` for `#DEP:`, `#SLOT:` and `#BIND:`, and `jobrequest`'s `RunResources` and `Control` for the job headers.
   - A bad job header is refused here, with the script's other problems, before the scheduler compares the headers with the native directives.
   - A resource line's condition is checked against the slots and groups declared in the same file.
 - `#AUTOUPDATE:` is `autoupdate.UpdateHeader`, embedded as an ignored part: accepted and not read.

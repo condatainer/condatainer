@@ -20,7 +20,6 @@ type ExecOptions struct {
 	// NoInheritedBinds drops every bind the environment carries, for a launch that binds all it needs.
 	NoInheritedBinds bool
 	Overlay          []string  // Overlay images to use
-	Fakeroot         bool      // Run with fakeroot
 	Env              []string  // Environment variables to set (format: "KEY=VALUE")
 	UnsetEnv         []string  // Host variable names removed from apptainer's environment, so the container never sees them
 	Additional       []string  // Additional flags to pass to apptainer exec
@@ -60,9 +59,6 @@ func Exec(ctx context.Context, imagePath string, command []string, opts *ExecOpt
 	}
 	for _, overlay := range opts.Overlay {
 		args = append(args, "--overlay", overlay)
-	}
-	if opts.Fakeroot {
-		args = append(args, "--fakeroot")
 	}
 
 	// Add additional flags (caller should have already included GPU flags if needed)

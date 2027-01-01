@@ -100,9 +100,6 @@ func LogCreating(ctx context.Context, opts *CreateOptions) {
 	if opts.Sparse {
 		kind = "sparse"
 	}
-	if opts.UID == 0 && opts.GID == 0 {
-		kind += " fakeroot"
-	}
 	logging.FromContext(ctx).Info(fmt.Sprintf("Creating %s overlay %s | size %d MiB | %s | inode ratio %d | reserved %d%%",
 		kind, filepath.Base(opts.Path), opts.SizeMB, opts.FilesystemType, opts.Profile.InodeRatio, opts.Profile.ReservedPerc))
 }

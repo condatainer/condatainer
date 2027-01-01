@@ -37,7 +37,7 @@ func TestParseReadsARunScript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h.Desc != "align reads to a reference" || !h.Writable || h.Fakeroot {
+	if h.Desc != "align reads to a reference" || !h.Writable {
 		t.Errorf("header = %+v", h)
 	}
 	if want := []string{"samtools/1.22", "samtools/1 min=1.10", "./overlays/tools.sqf"}; !slices.Equal(h.DepValues(), want) {

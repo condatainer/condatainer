@@ -23,7 +23,6 @@ import (
 var (
 	eReadOnly    bool
 	eNoAutoload  bool
-	eFakeroot    bool
 	eLoadGPU     bool
 	eActivation  string
 	eEnvSettings []string
@@ -60,7 +59,6 @@ func init() {
 
 	eCmd.Flags().BoolVarP(&eReadOnly, "read-only", "r", false, "Mount .img overlays as read-only (default: writable)")
 	eCmd.Flags().BoolVarP(&eNoAutoload, "no-autoload", "n", false, "Do not load the environment overlay of the current directory")
-	eCmd.Flags().BoolVarP(&eFakeroot, "fakeroot", "f", false, "Run with fakeroot privileges")
 	eCmd.Flags().BoolVar(&eLoadGPU, "load-gpu", false, "Make the host GPU available even if autoload_gpu is off")
 	eActivation = string(container.ActivationAll)
 	choiceFlag(eCmd, &eActivation, "activation", "", container.ActivationModes, "Which activate.d scripts to source before the command", "")
@@ -107,7 +105,7 @@ func runE(cmd *cobra.Command, args []string) error {
 	if err := refuseExecFlags(apptainerFlags); err != nil {
 		return err
 	}
-	if err := refuseNoEval(apptainerFlags); err != nil {
+	if err := refuseApptainerFlags(apptainerFlags); err != nil {
 		return err
 	}
 
@@ -162,7 +160,6 @@ func runE(cmd *cobra.Command, args []string) error {
 		EnvSettings:    append(jobCpuEnv(), eEnvSettings...),
 		BindPaths:      append(configBinds(), binds...),
 		ApptainerFlags: apptainerFlags,
-		Fakeroot:       eFakeroot,
 		GpuRequested:   eLoadGPU,
 		BaseImage:      baseImageResolved,
 		HidePrompt:     hidePrompt,

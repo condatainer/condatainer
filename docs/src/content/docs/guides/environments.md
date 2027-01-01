@@ -372,12 +372,9 @@ The files in an `.img` belong to the user who created it, and only that user can
 
 ```bash
 condatainer overlay chown env.img                       # Everything owned by you
-condatainer overlay chown env.img --root                # Owned by root, for --fakeroot
 condatainer overlay chown env.img -u 1001 -g 1001       # A specific owner
 condatainer overlay chown env.img -p /cnt_env -p /data  # Only these paths inside the overlay
 ```
-
-With `--fakeroot`, you appear as `root` inside the container, and the files must belong to `root`. An overlay whose files belong to `root` is opened with fakeroot automatically.
 
 ### Make a standalone copy
 

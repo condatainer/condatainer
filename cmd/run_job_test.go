@@ -14,7 +14,6 @@ import (
 func TestSubmittedJobCarriesTheFlagsGiven(t *testing.T) {
 	fs := pflag.NewFlagSet("run", pflag.ContinueOnError)
 	fs.Bool("writable", false, "")
-	fs.Bool("fakeroot", false, "")
 	fs.StringArray("bind", nil, "")
 	fs.StringArray("env", nil, "")
 	fs.String("future", "", "")

@@ -13,10 +13,15 @@ Ephemeral container execution: the container setup pipeline plus Apptainer.
 ## Apptainer binary
 
 - There is no `ApptainerBin` field. The caller cannot choose the binary.
-- It is decided from the final `Fakeroot` value, which is why it is resolved after the root and fakeroot are settled.
-- Fakeroot is enabled automatically for a writable `.img` whose files belong to root.
-- A writable `.img` whose files belong to another user is refused before the launch.
-  - Fakeroot runs commands as uid 0, and some tools behave differently as root. It writes files of another uid only where the user has a subuid range, which an HPC cluster rarely gives.
+
+## No fakeroot
+
+- A launch never uses `--fakeroot`. Only a `.def` build does.
+  - A system change is one more overlay, built from a `.def`. Made in a writable `.img`, it replaces files of the overlays below.
+  - Fakeroot runs commands as uid 0, and some tools behave differently as root. RStudio Server opens no session by default.
+  - A writable `.img` of the user does not mount with it, unless the user has a subuid range, which an HPC cluster rarely gives. With a range, it leaves folders of root in the `.img`.
+  - `exec` and `e` refuse the option, since they pass unknown ones to Apptainer.
+- A writable `.img` whose files belong to another user, root included, is refused before the launch. `overlay chown` fixes it.
 
 ## Locks
 

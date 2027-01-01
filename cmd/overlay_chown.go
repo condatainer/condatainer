@@ -16,10 +16,8 @@ var chownCmd = &cobra.Command{
 	Long: `Change the owner of the files in an environment overlay.
 
 - By default, every file in it becomes yours.
-- --root gives them to root, for use with --fakeroot.
 - -p changes only that path and everything under it.`,
 	Example: `  condatainer overlay chown env.img         # Every file becomes yours
-  condatainer overlay chown env.img --root
   condatainer overlay chown env.img -u 1001 -g 1001
   condatainer overlay chown env.img -p /cnt_env -p /data`,
 	Args: cobra.ExactArgs(1),
@@ -35,9 +33,6 @@ func runOverlayChown(cmd *cobra.Command, args []string) error {
 	uid, _ := cmd.Flags().GetInt("uid")
 	gid, _ := cmd.Flags().GetInt("gid")
 	inside, _ := cmd.Flags().GetStringArray("path")
-	if root, _ := cmd.Flags().GetBool("root"); root {
-		uid, gid = 0, 0
-	}
 	if uid < 0 || gid < 0 {
 		return errors.New("a user or group ID cannot be negative")
 	}
@@ -65,6 +60,5 @@ func init() {
 	// The ID of whoever runs the help is no fixed default to show.
 	chownCmd.Flags().Lookup("uid").DefValue = "0"
 	chownCmd.Flags().Lookup("gid").DefValue = "0"
-	chownCmd.Flags().Bool("root", false, "Give the files to root; overrides -u and -g")
 	chownCmd.Flags().StringArrayP("path", "p", []string{"/"}, "Path inside the overlay (repeatable)")
 }

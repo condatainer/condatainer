@@ -368,7 +368,7 @@ func (b *BuildObject) setCondaSpec() {
 	b.spec.Image.Description = ""
 	defer b.overrideDescription()
 
-	src := &CondaSource{Channels: slices.Clone(conda.Channels())}
+	src := &CondaSource{Channels: conda.WithoutLogins(conda.Channels())}
 	switch {
 	case b.buildSource != "" && utils.IsCondaFile(b.buildSource):
 		data, err := os.ReadFile(b.buildSource)

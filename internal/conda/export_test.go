@@ -1,43 +1,116 @@
 package conda
 
 import (
-	"crypto/sha256"
 	"slices"
 	"strings"
 	"testing"
 )
 
-// Real `micromamba env export --explicit --no-md5` output, generated header and
-// all.
-const explicitExport = `# This file may be used to create an environment using:
-# $ conda create --name <env> --file <this file>
-# platform: linux-64
-@EXPLICIT
-https://conda.anaconda.org/conda-forge/linux-64/python-3.12.5-h2ad013b_0_cpython.conda
-https://conda.anaconda.org/conda-forge/linux-64/bzip2-1.0.8-hda65f42_9.conda
-https://conda.anaconda.org/conda-forge/linux-64/_go_select-2.3.0-cgo.tar.bz2
-`
+const (
+	sumA   = "1dd3fffd892081df9726d7eb7e0dea6198962ba775bd88842135a4ddb4deb3c9"
+	sumB   = "1a0d382c515ebf55f8ee1f38c8b81bc95af5c2acc42ad53b66bc5df932032f96"
+	forge  = "https://conda.anaconda.org/conda-forge/linux-64/"
+	cowsay = "https://files.pythonhosted.org/packages/f1/13/63c0/cowsay-6.1-py3-none-any.whl#sha256=" + sumA
+)
 
-func TestCanonicalExplicit(t *testing.T) {
-	got, err := CanonicalExplicit([]byte(explicitExport))
-	if err != nil {
-		t.Fatalf("CanonicalExplicit: %v", err)
+// cowEnv has two Conda packages and two from pip, in no order.
+func cowEnv() Installed {
+	return Installed{
+		Packages: []Package{
+			{Name: "python", Version: "3.12.5", Build: "h2ad013b_0", URL: forge + "python-3.12.5-h2ad013b_0.conda", Channel: "conda-forge", Subdir: "linux-64", SHA256: sumB},
+			{Name: "star", Version: "2.7", Build: "0", URL: "https://conda.anaconda.org/bioconda/noarch/star-2.7-0.tar.bz2", Channel: "bioconda", Subdir: "noarch"},
+		},
+		Pip: []PipPackage{
+			{Name: "labtool", Version: "1.0", Link: "git+https://github.com/lab/labtool@abc123"},
+			{Name: "cowsay", Version: "6.1", Link: cowsay},
+		},
 	}
-	want := strings.Join([]string{
-		"@EXPLICIT",
-		"https://conda.anaconda.org/conda-forge/linux-64/_go_select-2.3.0-cgo.tar.bz2",
-		"https://conda.anaconda.org/conda-forge/linux-64/bzip2-1.0.8-hda65f42_9.conda",
-		"https://conda.anaconda.org/conda-forge/linux-64/python-3.12.5-h2ad013b_0_cpython.conda",
-		"",
-	}, "\n")
+}
+
+func lines(parts ...string) string { return strings.Join(parts, "\n") + "\n" }
+
+func TestExplicit(t *testing.T) {
+	got, err := cowEnv().Explicit()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := lines("@CONDATAINER-EXPLICIT",
+		"https://conda.anaconda.org/bioconda/noarch/star-2.7-0.tar.bz2",
+		forge+"python-3.12.5-h2ad013b_0.conda#"+sumB,
+		"pip cowsay @ "+cowsay,
+		"pip labtool @ git+https://github.com/lab/labtool@abc123")
 	if string(got) != want {
-		t.Errorf("canonical explicit:\n%s\nwant:\n%s", got, want)
+		t.Errorf("explicit:\n%s\nwant:\n%s", got, want)
+	}
+	if want := []string{"cowsay @ " + cowsay, "labtool @ git+https://github.com/lab/labtool@abc123"}; !slices.Equal(PipRequirements(got), want) {
+		t.Errorf("requirements = %q, want %q", PipRequirements(got), want)
+	}
+}
+
+// Two environments that differ in one pip package have two lists, and two commits of one version also differ in what can replace what.
+func TestAPipPackageChangesTheLists(t *testing.T) {
+	both := func(change func(*Installed)) (string, string) {
+		in := cowEnv()
+		change(&in)
+		explicit, err := in.Explicit()
+		if err != nil {
+			t.Fatal(err)
+		}
+		environment, err := in.Environment(nil, EnvironmentOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(explicit), string(environment)
+	}
+	explicit, environment := both(func(*Installed) {})
+	for name, change := range map[string]func(*Installed){
+		"commit": func(in *Installed) { in.Pip[0].Link = "git+https://github.com/lab/labtool@def456" },
+		"version": func(in *Installed) {
+			in.Pip[1].Version, in.Pip[1].Link = "6.0", strings.Replace(cowsay, "6.1", "6.0", 1)
+		},
+	} {
+		if e, y := both(change); e == explicit || y == environment {
+			t.Errorf("another %s left a list as it was:\n%s\n%s", name, e, y)
+		}
+	}
+}
+
+func TestExplicitRefusesAPackageWithoutAURL(t *testing.T) {
+	_, err := Installed{Packages: []Package{{Name: "mystery", Version: "1.0"}}}.Explicit()
+	if err == nil || !strings.Contains(err.Error(), "mystery") {
+		t.Fatalf("error = %v, want one naming the package", err)
+	}
+}
+
+func TestEnvironment(t *testing.T) {
+	priority := []string{"conda-forge", "https://conda.anaconda.org/bioconda", "nvidia"}
+	pip := []string{"  - pip:", "      - cowsay==6.1", "      - labtool @ git+https://github.com/lab/labtool@abc123"}
+	for _, tc := range []struct {
+		name string
+		opts EnvironmentOptions
+		deps []string
+	}{
+		{"recorded", EnvironmentOptions{}, []string{"  - python=3.12.5", "  - star=2.7"}},
+		{"builds", EnvironmentOptions{Builds: true}, []string{"  - python=3.12.5=h2ad013b_0", "  - star=2.7=0"}},
+		{"subdirs", EnvironmentOptions{Subdirs: true}, []string{"  - bioconda/noarch::star=2.7", "  - conda-forge/linux-64::python=3.12.5"}},
+		{"specs", EnvironmentOptions{Specs: []string{"star>=2", "python"}}, []string{"  - python", "  - star>=2"}},
+	} {
+		got, err := cowEnv().Environment(priority, tc.opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := lines(slices.Concat([]string{"channels:", "  - conda-forge", "  - bioconda", "dependencies:"}, tc.deps, pip)...)
+		if string(got) != want {
+			t.Errorf("%s:\n%s\nwant:\n%s", tc.name, got, want)
+		}
 	}
 }
 
 func TestIsExplicitNeedsTheMarker(t *testing.T) {
-	if !IsExplicit([]byte(explicitExport)) {
-		t.Error("an export with the marker was not explicit")
+	for _, text := range []string{"# platform: linux-64\n@EXPLICIT\n", "@CONDATAINER-EXPLICIT\n"} {
+		if !IsExplicit([]byte(text)) {
+			t.Errorf("%q was not explicit", text)
+		}
 	}
 	for _, text := range []string{"samtools=1.22\nbwa\n", "notes\n@EXPLICITLY\n", ""} {
 		if IsExplicit([]byte(text)) {
@@ -46,102 +119,49 @@ func TestIsExplicitNeedsTheMarker(t *testing.T) {
 	}
 }
 
-// The whole reason for re-emitting: a Micromamba upgrade that reorders or
-// re-spaces its output must not move the key of every artifact built after it.
-func TestCanonicalExplicitIsStableAcrossExporters(t *testing.T) {
-	reordered := `# generated by a different micromamba
-@EXPLICIT
-
-https://conda.anaconda.org/conda-forge/linux-64/bzip2-1.0.8-hda65f42_9.conda#0f6f2e4e0e1c3a9e
-   https://conda.anaconda.org/conda-forge/linux-64/_go_select-2.3.0-cgo.tar.bz2
-https://conda.anaconda.org/conda-forge/linux-64/python-3.12.5-h2ad013b_0_cpython.conda
-`
-	first, err := CanonicalExplicit([]byte(explicitExport))
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := CanonicalExplicit([]byte(reordered))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(first) != string(second) {
-		t.Errorf("two exporters of one solve disagreed:\n%s\nvs\n%s", first, second)
-	}
-	// An md5 suffix is a checksum of the download, not of what was installed.
-	if strings.Contains(string(second), "#") {
-		t.Errorf("an md5 suffix survived:\n%s", second)
-	}
-	// The identity is the digest of these exact bytes.
-	if sha256.Sum256(first) != sha256.Sum256(second) {
-		t.Error("identical content hashed differently")
+// Only a line that names a package is for pip.
+func TestPipRequirements(t *testing.T) {
+	list := lines("pip before==1.0", "@CONDATAINER-EXPLICIT", forge+"a-1-0.conda#d41d8cd98f00b204e9800998ecf8427e",
+		"pip cowsay==6.1", "pip tool[x] @ https://lab.org/tool.whl", "# pip packages are below", "pip foo")
+	if got, want := PipRequirements([]byte(list)), []string{"cowsay==6.1", "tool[x] @ https://lab.org/tool.whl"}; !slices.Equal(got, want) {
+		t.Errorf("requirements = %q, want %q", got, want)
 	}
 }
 
-func TestCanonicalExplicitRejectsNonExplicit(t *testing.T) {
-	if _, err := CanonicalExplicit([]byte("name: env\ndependencies:\n  - python\n")); err == nil {
-		t.Error("an environment.yml was accepted as an explicit spec")
+// Micromamba gets a list it can read, and a line that is no package stays for it to refuse.
+func TestForMicromamba(t *testing.T) {
+	conda := forge + "a-1-0.conda#" + sumA
+	got, ok := ForMicromamba([]byte(lines("@CONDATAINER-EXPLICIT", conda, "pip cowsay==6.1", "pip foo")))
+	if want := lines("@EXPLICIT", conda, "pip foo"); !ok || string(got) != want {
+		t.Errorf("list = %q (%v), want %q", got, ok, want)
 	}
-}
-
-const environmentExportYAML = `name: cutadapt-5.0
-channels:
-  - bioconda
-  - conda-forge
-dependencies:
-  - python=3.12.5
-  - bzip2=1.0.8
-  - pip:
-      - some-wheel==1.2.3
-      - another==0.1
-prefix: /tmp/build/cnt/cutadapt/5.0
-`
-
-func TestCanonicalEnvironment(t *testing.T) {
-	got, err := CanonicalEnvironment([]byte(environmentExportYAML), []string{"conda-forge", "bioconda"})
-	if err != nil {
-		t.Fatalf("CanonicalEnvironment: %v", err)
-	}
-	want := strings.Join([]string{
-		"channels:",
-		"  - conda-forge",
-		"  - bioconda",
-		"dependencies:",
-		"  - bzip2=1.0.8",
-		"  - python=3.12.5",
-		"  - pip:",
-		"      - another==0.1",
-		"      - some-wheel==1.2.3",
-		"",
-	}, "\n")
-	if string(got) != want {
-		t.Errorf("canonical environment:\n%s\nwant:\n%s", got, want)
-	}
-	// name and prefix describe a temporary local environment, not its packages.
-	for _, dropped := range []string{"name:", "prefix:", "cutadapt-5.0", "/tmp/build"} {
-		if strings.Contains(string(got), dropped) {
-			t.Errorf("%q survived into the canonical environment:\n%s", dropped, got)
+	for _, text := range []string{lines("@EXPLICIT", conda), "dependencies:\n  - python\n"} {
+		if _, ok := ForMicromamba([]byte(text)); ok {
+			t.Errorf("%q was rewritten", text)
 		}
 	}
 }
 
-// Adding a channel to a site's config must change no artifact's key, so only
-// channels that actually provided a package may reach the file.
-func TestCanonicalEnvironmentTakesTheChannelSetFromTheExport(t *testing.T) {
-	export := "channels:\n  - conda-forge\ndependencies:\n  - python=3.12.5\n"
+func TestListsPip(t *testing.T) {
+	for text, want := range map[string]bool{
+		"dependencies:\n  - python\n  - pip:\n    - cowsay==6.1\n":             true,
+		"dependencies:\n  - python\n  - pip\n":                                 false,
+		lines("@CONDATAINER-EXPLICIT", forge+"a-1-0.conda", "pip cowsay==6.1"): true,
+		lines("@CONDATAINER-EXPLICIT", forge+"a-1-0.conda"):                    false,
+	} {
+		if got := ListsPip([]byte(text)); got != want {
+			t.Errorf("ListsPip(%q) = %v, want %v", text, got, want)
+		}
+	}
+}
 
-	narrow, err := CanonicalEnvironment([]byte(export), []string{"conda-forge"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	wide, err := CanonicalEnvironment([]byte(export), []string{"conda-forge", "bioconda", "nvidia"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(narrow) != string(wide) {
-		t.Errorf("configuring an unused channel changed the file:\n%s\nvs\n%s", narrow, wide)
-	}
-	if strings.Contains(string(wide), "bioconda") {
-		t.Errorf("a channel that provided nothing was recorded:\n%s", wide)
+func TestWithoutChecksums(t *testing.T) {
+	list := lines("@CONDATAINER-EXPLICIT", forge+"a-1-0.conda#"+sumA, "pip a @ https://lab.org/a.zip#sha256="+sumA+"&subdirectory=py",
+		"pip b @ https://lab.org/b.whl#sha256="+sumA, "pip c @ git+https://lab.org/c@abc#subdirectory=py")
+	want := lines("@CONDATAINER-EXPLICIT", forge+"a-1-0.conda", "pip a @ https://lab.org/a.zip#subdirectory=py",
+		"pip b @ https://lab.org/b.whl", "pip c @ git+https://lab.org/c@abc#subdirectory=py")
+	if got := string(WithoutChecksums([]byte(list))); got != want {
+		t.Errorf("without checksums:\n%s\nwant:\n%s", got, want)
 	}
 }
 
@@ -189,27 +209,5 @@ func TestOrderChannels(t *testing.T) {
 				t.Errorf("OrderChannels(%v, %v) = %v, want %v", tt.exported, tt.priority, got, tt.want)
 			}
 		})
-	}
-}
-
-// Identity moves on a build string, equivalence does not; a version moves both.
-// That asymmetry is the whole reason two exports are captured.
-func TestBuildStringsSeparateTheTwoExports(t *testing.T) {
-	rebuild := strings.Replace(explicitExport, "bzip2-1.0.8-hda65f42_9", "bzip2-1.0.8-h4bc722e_7", 1)
-	if rebuild == explicitExport {
-		t.Fatal("the fixture did not change")
-	}
-	a, _ := CanonicalExplicit([]byte(explicitExport))
-	b, _ := CanonicalExplicit([]byte(rebuild))
-	if string(a) == string(b) {
-		t.Error("a changed build string did not move the identity preimage")
-	}
-
-	// The environment export never carried the build string in the first place.
-	env := "channels:\n  - conda-forge\ndependencies:\n  - bzip2=1.0.8\n"
-	c, _ := CanonicalEnvironment([]byte(env), []string{"conda-forge"})
-	d, _ := CanonicalEnvironment([]byte(env), []string{"conda-forge"})
-	if string(c) != string(d) {
-		t.Error("the equivalence preimage is not stable")
 	}
 }

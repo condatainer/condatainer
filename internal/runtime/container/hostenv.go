@@ -55,6 +55,15 @@ var hostEnvUnset = []string{
 	"LD_PRELOAD",
 }
 
+// isolatedEnvUnset names more host variables, removed before an isolated launch only.
+//   - Each is a pip option that names a host path or changes where packages are installed.
+//   - The address of a package index stays. A site without internet needs its own.
+var isolatedEnvUnset = []string{
+	"PIP_CONFIG_FILE", "PIP_FIND_LINKS", "PIP_NO_INDEX", "PIP_CACHE_DIR", "PIP_LOG", "PIP_REPORT", "PIP_PYTHON",
+	"PIP_REQUIREMENT", "PIP_CONSTRAINT", "PIP_BUILD_CONSTRAINT", "PIP_EDITABLE",
+	"PIP_TARGET", "PIP_PREFIX", "PIP_ROOT", "PIP_USER", "PIP_SRC", "PIP_DRY_RUN",
+}
+
 // noEvalEnv names the host variables that act as --no-eval or --compat, with which PATH is not evaluated and no command is found.
 var noEvalEnv = []string{
 	"APPTAINER_NO_EVAL", "APPTAINER_COMPAT", "SINGULARITY_NO_EVAL", "SINGULARITY_COMPAT",

@@ -294,10 +294,9 @@ func TestOwnFlagReadsJoinedShortFlags(t *testing.T) {
 		rest              string
 	}{
 		{"-w", true, false, ""},
-		{"-wf", true, false, ""},
 		{"-wo", true, true, ""},
 		{"-oenv.img", true, false, ""},
-		{"-wfoenv.img", true, false, ""},
+		{"-woenv.img", true, false, ""},
 		{"-wo=env.img", true, false, ""},
 		{"-wC", true, false, "-C"},
 		{"-wCo", true, true, "-C"},

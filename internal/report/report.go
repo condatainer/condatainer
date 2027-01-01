@@ -310,12 +310,10 @@ type Filesystem struct {
 	LastMounted string `json:"last_mounted,omitempty"`
 }
 
-// Owner is who owns the files inside an ext3 image. Fakeroot is set when they
-// are owned by root.
+// Owner is who owns the files inside an ext3 image.
 type Owner struct {
-	UID      *int `json:"uid,omitempty"`
-	GID      *int `json:"gid,omitempty"`
-	Fakeroot bool `json:"fakeroot,omitempty"`
+	UID int `json:"uid"`
+	GID int `json:"gid"`
 }
 
 // Usage is how full an ext3 image is, in bytes and inodes.

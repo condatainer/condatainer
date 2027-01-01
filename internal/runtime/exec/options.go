@@ -22,7 +22,6 @@ type Options struct {
 	EnvSettings    []string
 	BindPaths      []string
 	ApptainerFlags []string // Flags to pass directly to apptainer (e.g., --home=/path, --nv)
-	Fakeroot       bool
 	WritableImg    bool
 	HidePrompt     bool
 	// Activation selects which activate.d scripts container.ActivationScript
@@ -86,7 +85,7 @@ func (ioStreams IO) IsZero() bool {
 
 // ensureDefaults fills in what the caller left blank: a command to run.
 //   - BaseImage is resolved separately, after overlay setup — see Prepare — since the exec root may come from the requested overlays.
-//   - The apptainer binary is not caller-configurable at all: Prepare asks apptainer.Resolve for one that fits whether this invocation ends up needing fakeroot.
+//   - The apptainer binary is not caller-configurable at all: Prepare asks apptainer.Resolve for one that can mount the overlays.
 func (o Options) ensureDefaults() (Options, error) {
 	if len(o.Command) == 0 {
 		o.Command = []string{"bash"}

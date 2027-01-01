@@ -38,7 +38,6 @@ func registerOverlayCreateFlags(cmd *cobra.Command) {
 	cmd.Flags().StringP("size", "s", ext3.DefaultSize, "Size; a bare number is GiB")
 	profile := "balanced"
 	choiceFlag(cmd, &profile, "profile", "p", ext3.Profiles, "Tune for the size of the files", "")
-	cmd.Flags().Bool("fakeroot", false, "Give the overlay to root, for use with --fakeroot")
 	cmd.Flags().BoolP("sparse", "S", false, sparseUsage)
 	cmd.Flags().StringP("file", "f", "", "Install from an environment file (.yml, .yaml) or an explicit spec (.txt)")
 

@@ -96,7 +96,7 @@ func runExec(cmd *cobra.Command, args []string) error {
 
 	// Parse arguments - treat all positional args as commands
 	commandFinal, apptainerFlags := ParseCommandArgs(cmd)
-	if err := refuseNoEval(apptainerFlags); err != nil {
+	if err := refuseApptainerFlags(apptainerFlags); err != nil {
 		return err
 	}
 
@@ -130,7 +130,6 @@ func runExec(cmd *cobra.Command, args []string) error {
 		EnvSettings:    append(jobCpuEnv(), execFlags.EnvSettings...),
 		BindPaths:      append(configBinds(), binds...),
 		ApptainerFlags: apptainerFlags, // Pass through unknown flags
-		Fakeroot:       execFlags.Fakeroot,
 		BaseImage:      baseImageResolved,
 		HidePrompt:     hidePrompt,
 		GpuRequested:   execGpuRequested,

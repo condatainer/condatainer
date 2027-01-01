@@ -8,10 +8,10 @@ import (
 // A flag is on when its line is present, bare or true, off when it is false, and refuses any other value.
 func TestFlag(t *testing.T) {
 	var h struct {
-		Writable Flag `key:"#WRITABLE"`
-		Fakeroot Flag `key:"#FAKEROOT"`
+		Writable  Flag `key:"#WRITABLE"`
+		Singleton Flag `key:"#SINGLETON"`
 	}
-	if _, err := DecodeHeader([]byte("#!/bin/bash\n#WRITABLE:\n#FAKEROOT: true\n"), &h); err != nil || !h.Writable || !h.Fakeroot {
+	if _, err := DecodeHeader([]byte("#!/bin/bash\n#WRITABLE:\n#SINGLETON: true\n"), &h); err != nil || !h.Writable || !h.Singleton {
 		t.Errorf("got %+v, %v; want both on", h, err)
 	}
 	var off struct {

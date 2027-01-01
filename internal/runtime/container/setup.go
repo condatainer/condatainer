@@ -36,7 +36,6 @@ type SetupConfig struct {
 	WritableImg    bool     // Whether .img overlays should be writable
 	EnvSettings    []string // User-specified environment variables (KEY=VALUE format)
 	BindPaths      []string // User-specified bind paths
-	Fakeroot       bool     // Whether to use fakeroot
 	ApptainerFlags []string // Additional apptainer flags to pass through
 	GpuRequested   bool     // A script explicitly requires a GPU; forces detection past autoload_gpu:false
 
@@ -60,7 +59,6 @@ type SetupResult struct {
 	UnsetEnv       []string          // Host variables removed from the launch environment
 	Diagnostics    []Diagnostic      // Non-fatal messages for callers to present or log
 	BindPaths      []string          // Deduplicated bind paths
-	Fakeroot       bool              // Final fakeroot setting (may be auto-enabled)
 	ApptainerFlags []string          // Apptainer flags including GPU flags
 	LastImg        string            // Path to the writable .img overlay if present
 	WritableImg    bool              // Whether LastImg is mounted writable
@@ -181,7 +179,6 @@ func Setup(cfg SetupConfig) (*SetupResult, error) {
 		UnsetEnv:       unsetEnv,
 		Diagnostics:    diagnostics,
 		BindPaths:      bindPaths,
-		Fakeroot:       cfg.Fakeroot,
 		ApptainerFlags: apptainerFlags,
 		LastImg:        lastImg,
 		WritableImg:    lastImg != "" && cfg.WritableImg,
@@ -361,30 +358,25 @@ type ownerError struct{ msg string }
 func (e *ownerError) Error() string { return e.msg }
 func (e *ownerError) Unwrap() error { return ErrImageOwner }
 
-// AutoEnableFakeroot decides --fakeroot for a writable .img from who owns the files in it.
-//   - Files owned by root enable fakeroot, with a note.
-//   - Files owned by the current user, or by an owner that cannot be read, leave the setting as given.
-//   - Files owned by another user are refused. Fakeroot runs commands as uid 0, which changes how some tools behave, and writes them only on a host where the user has a subuid range, so the error names `overlay chown`.
-func AutoEnableFakeroot(lastImg string, writable bool, currentFakeroot bool) (bool, []Diagnostic, error) {
-	if lastImg == "" || !writable || currentFakeroot {
-		return currentFakeroot, nil, nil
+// CheckImageOwner refuses a writable .img whose files belong to another user, root included.
+//   - The current user is the owner a container writes as, so a user who is root may use files of root.
+//   - An owner that cannot be read is not refused.
+//   - The error names `overlay chown`, which fixes it.
+func CheckImageOwner(img string, writable bool) error {
+	if img == "" || !writable {
+		return nil
 	}
-
-	uid, ok := ext3.ImageOwnerUID(lastImg)
-	switch {
-	case !ok:
-		return currentFakeroot, nil, nil
-	case uid == 0:
-		return true, []Diagnostic{{
-			Level:   "note",
-			Message: fmt.Sprintf("Root overlay %s detected. --fakeroot enabled automatically.", filepath.Base(lastImg)),
-		}}, nil
-	case uid == os.Getuid():
-		return currentFakeroot, nil, nil
+	uid, ok := ext3.ImageOwnerUID(img)
+	if !ok || uid == os.Getuid() {
+		return nil
 	}
-	return false, nil, &ownerError{fmt.Sprintf(
-		"The files in %s belong to uid %d, not you (uid %d). Run `condatainer overlay chown %s` to take ownership of them.",
-		filepath.Base(lastImg), uid, os.Getuid(), utils.ShellWord(lastImg))}
+	owner := fmt.Sprintf("uid %d", uid)
+	if uid == 0 {
+		owner = "root"
+	}
+	return &ownerError{fmt.Sprintf(
+		"The files in %s belong to %s, not you (uid %d). Run `condatainer overlay chown %s` to take ownership of them.",
+		filepath.Base(img), owner, os.Getuid(), utils.ShellWord(img))}
 }
 
 // ensureSingleImage checks that at most one .img overlay is specified

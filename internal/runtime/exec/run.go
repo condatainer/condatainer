@@ -26,7 +26,6 @@ type Diagnostic struct {
 type Plan struct {
 	Options     Options
 	Setup       *container.SetupResult
-	Fakeroot    bool
 	Bin         apptainer.Bin // The apptainer the plan runs
 	EnvList     []string
 	Diagnostics []Diagnostic
@@ -63,7 +62,6 @@ func Prepare(ctx context.Context, options Options) (*Plan, error) {
 		WritableImg:    options.WritableImg,
 		EnvSettings:    options.EnvSettings,
 		BindPaths:      options.BindPaths,
-		Fakeroot:       options.Fakeroot,
 		ApptainerFlags: options.ApptainerFlags,
 		GpuRequested:   options.GpuRequested,
 		Isolated:       options.Isolated,
@@ -78,15 +76,11 @@ func Prepare(ctx context.Context, options Options) (*Plan, error) {
 		return nil, err
 	}
 
-	// Auto-enable fakeroot if needed for writable .img
-	fakeroot, fakerootDiagnostics, err := container.AutoEnableFakeroot(setupResult.LastImg, setupResult.WritableImg, setupResult.Fakeroot)
-	if err != nil {
+	if err := container.CheckImageOwner(setupResult.LastImg, setupResult.WritableImg); err != nil {
 		return nil, err
 	}
 
-	// Resolved last, once fakeroot is final: fakeroot (explicit or
-	// auto-enabled) is refused inside a container.
-	bin, err := apptainer.Resolve(apptainer.Need{Fakeroot: fakeroot, Overlays: true, Union: mountsReadOnlyImg(setupResult.OverlayArgs)})
+	bin, err := apptainer.Resolve(apptainer.Need{Overlays: true, Union: mountsReadOnlyImg(setupResult.OverlayArgs)})
 	if err != nil {
 		if config.IsInsideContainer() {
 			return nil, fmt.Errorf("cannot start a nested container: %w", err)
@@ -110,11 +104,8 @@ func Prepare(ctx context.Context, options Options) (*Plan, error) {
 		"env_overrides", envNames(options.EnvSettings),
 	)
 
-	diagnostics := make([]Diagnostic, 0, len(setupResult.Diagnostics)+len(fakerootDiagnostics))
+	diagnostics := make([]Diagnostic, 0, len(setupResult.Diagnostics))
 	for _, d := range setupResult.Diagnostics {
-		diagnostics = append(diagnostics, Diagnostic{Level: d.Level, Message: d.Message})
-	}
-	for _, d := range fakerootDiagnostics {
 		diagnostics = append(diagnostics, Diagnostic{Level: d.Level, Message: d.Message})
 	}
 
@@ -169,7 +160,6 @@ func Prepare(ctx context.Context, options Options) (*Plan, error) {
 		Overlay:          setupResult.OverlayArgs,
 		Env:              envList,
 		UnsetEnv:         unsetEnv,
-		Fakeroot:         fakeroot,
 		Additional:       setupResult.ApptainerFlags,
 		StopGrace:        options.StopGrace,
 		StopAll:          options.StopAll,
@@ -178,7 +168,6 @@ func Prepare(ctx context.Context, options Options) (*Plan, error) {
 	return &Plan{
 		Options:     options,
 		Setup:       setupResult,
-		Fakeroot:    fakeroot,
 		Bin:         bin,
 		EnvList:     envList,
 		Diagnostics: diagnostics,

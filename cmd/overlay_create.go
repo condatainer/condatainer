@@ -77,7 +77,6 @@ func runOverlayCreate(cmd *cobra.Command, args []string) {
 
 	// 2. Parse Flags
 	sizeStr, _ := cmd.Flags().GetString("size")
-	fakeroot, _ := cmd.Flags().GetBool("fakeroot")
 	sparse, _ := cmd.Flags().GetBool("sparse")
 	profileName, _ := cmd.Flags().GetString("profile")
 	envFile, _ := cmd.Flags().GetString("file")
@@ -100,15 +99,11 @@ func runOverlayCreate(cmd *cobra.Command, args []string) {
 		ExitWithError("%v", err)
 	}
 
-	uid, gid := os.Getuid(), os.Getgid()
-	if fakeroot {
-		uid, gid = 0, 0
-	}
 	opts := &ext3.CreateOptions{
 		Path:           path,
 		SizeMB:         sizeMB,
-		UID:            uid,
-		GID:            gid,
+		UID:            os.Getuid(),
+		GID:            os.Getgid(),
 		Profile:        profile,
 		Sparse:         sparse,
 		FilesystemType: "ext3",
@@ -134,7 +129,7 @@ func runOverlayCreate(cmd *cobra.Command, args []string) {
 		ExitWithError("%v", err)
 	}
 	condaIO := exec.IO{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
-	if err := exec.CreateCondaOverlay(cmd.Context(), opts, pkgs, binds, "", fakeroot, condaIO); err != nil {
+	if err := exec.CreateCondaOverlay(cmd.Context(), opts, pkgs, binds, "", condaIO); err != nil {
 		undoParent()
 		if errors.Is(err, context.Canceled) || errors.Is(cmd.Context().Err(), context.Canceled) {
 			utils.PrintWarning("Overlay creation cancelled.")

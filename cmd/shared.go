@@ -316,15 +316,20 @@ func checkFlagEnv(values []string) error {
 var (
 	errNoEval = errors.New("--no-eval cannot be used: CondaTainer needs Apptainer to evaluate PATH")
 	errCompat = errors.New("--compat cannot be used: it turns on --no-eval")
+	// Fakeroot with a writable .img fails to mount, or leaves files of root in it.
+	errFakeroot = errors.New("--fakeroot is not supported. To install system packages, write a .def file and build it with `condatainer create -f`")
 )
 
-// refuseNoEval refuses the Apptainer flags that leave the container without a PATH. One set to false is allowed.
-func refuseNoEval(apptainerFlags []string) error {
-	refused := map[string]error{"--no-eval": errNoEval, "--compat": errCompat}
+// refuseApptainerFlags refuses the Apptainer flags that leave the container without a PATH, and fakeroot. One set to false is allowed.
+func refuseApptainerFlags(apptainerFlags []string) error {
+	refused := map[string]error{"--no-eval": errNoEval, "--compat": errCompat, "--fakeroot": errFakeroot}
 	for _, flag := range apptainerFlags {
 		name, value, _ := strings.Cut(flag, "=")
 		if on, err := strconv.ParseBool(value); err == nil && !on {
 			continue
+		}
+		if strings.HasPrefix(name, "-f") { // alone or joined, as in -fc
+			name = "--fakeroot"
 		}
 		if err := refused[name]; err != nil {
 			return err
@@ -352,7 +357,6 @@ type CommonFlags struct {
 	WritableImg bool
 	EnvSettings []string
 	BindPaths   []string
-	Fakeroot    bool
 }
 
 // ResolveFlagAlias copies the value of an alias flag onto its canonical flag when the user set the alias but not the canonical name.
@@ -374,7 +378,6 @@ func RegisterCommonFlags(cmd *cobra.Command, flags *CommonFlags) {
 	cmd.Flags().BoolVarP(&flags.WritableImg, "writable", "w", false, "Mount .img overlays as writable (default: read-only)")
 	cmd.Flags().StringArrayVar(&flags.EnvSettings, "env", nil, "Set environment variable KEY=VALUE (repeatable)")
 	cmd.Flags().StringSliceVar(&flags.BindPaths, "bind", nil, "Bind mount HOST[:CONTAINER[:ro|rw]] (repeatable)")
-	cmd.Flags().BoolVarP(&flags.Fakeroot, "fakeroot", "f", false, "Run with fakeroot privileges")
 
 	// Register completions
 	cmd.RegisterFlagCompletionFunc("overlay", overlayFlagCompletion(true))

@@ -4,10 +4,10 @@
 
 - A run wants one thing: an apptainer `>= 1.4`.
   - Every artifact is zstd, which only apptainer `>= 1.4` can mount.
-- The caller says what the launch needs, and `Resolve` returns the binary. The launch carries it in `Bin`. `exec.Prepare` asks once fakeroot is final.
+- The caller says what the launch needs, and `Resolve` returns the binary. The launch carries it in `Bin`.
   - `Overlays`: the launch mounts condatainer's overlays. A host apptainer is refused below the floor, and the refusal names the way out, since a later failure inside Apptainer's mount step would not.
   - `Union`: the launch mounts a read-only `.img`, as "Read-only images" says.
-  - `Fakeroot`: the launch uses `--fakeroot`. An explicit flag, a fakeroot turned on for a writable `.img`, and a `.def` build all need it.
+  - `Fakeroot`: the launch uses `--fakeroot`. Only a `.def` build does.
 - The binary is the `host_apptainer` when set, else libexec's. A `host_apptainer` that cannot be run is `ErrHostApptainerUnusable`, never replaced by libexec's, since the user chose it. `Selected` names it and its source without running anything, for the startup warning and the debug line. No apptainer on `PATH` is ever used, so which one runs is always something the user chose.
   - Inside a container only libexec's is used. The host's cannot be assumed to be there, or to be configured the way the host's is.
   - With none bound, the message says to install the toolchain on the host and start the container again.
@@ -16,16 +16,15 @@
   - A refusal says to unset `host_apptainer`, since the toolchain's apptainer ships a fixed one.
 - `Fakeroot` runs inside a container as it does on the host.
   - libexec's apptainer is not setuid. It fakeroots in a root-mapped user namespace, with its bundled `fakeroot-sysv` for the owner changes that namespace cannot make.
-  - `fakeroot-sysv` is a glibc program, so every fakeroot launch on a musl image such as Alpine fails: a run, and a `.def` build at `%post`. Apptainer skips it only for a user with a subuid range, which a cluster rarely gives.
-  - That is accepted as a limit. A musl image runs without fakeroot, and a `.def` build uses a glibc base.
+  - `fakeroot-sysv` is a glibc program, so a `.def` build on a musl image such as Alpine fails at `%post`. Apptainer skips it only for a user with a subuid range, which a cluster rarely gives.
+  - That is accepted as a limit. A `.def` build uses a glibc base.
   - A nested launch needs only the user namespace a plain nested launch already needs, so a site that allows one allows the other.
-  - A `.def` build running `apt`, a read-only launch, and a writable `.img` made with `overlay create --fakeroot` all ran nested.
-  - A writable `.img` owned by the user fails with fakeroot on the host and nested alike, since its `upper` must be owned by root.
+  - A `.def` build running `apt` ran nested.
 - A `.def` build needs `Fakeroot` and no `Overlays`: the output is a sandbox, and `#DEP:` is data-only, so no zstd artifact is mounted during the build.
   - Packing the sandbox runs `mksquashfs` on the host, never in a container.
-- Every launch with `Fakeroot` has the same fakeroot rules, in one place.
+- The fakeroot of a build has its rules in one place.
   - The toolchain's `lib/apptainer/bin` goes first on `PATH`, carried in `Bin.Env`, so a host apptainer binds the bundle's fakeroot.
-    - An unprivileged apptainer binds the first `fakeroot-sysv` it finds, and the host's is built for the host's glibc. An image with an older glibc fails to start its daemon, for a build and for an exec alike.
+    - An unprivileged apptainer binds the first `fakeroot-sysv` it finds, and the host's is built for the host's glibc. An image with an older glibc fails to start its daemon.
   - An apptainer searches its own tool directory before `PATH`, so a non-setuid host apptainer that ships a `fakeroot-sysv` there cannot be redirected.
     - Its `buildcfg` is read on each such launch. Such a host apptainer is replaced by libexec's, when installed, with one warning.
     - A setuid install runs no fakeroot, so it is kept.

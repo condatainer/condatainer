@@ -385,7 +385,6 @@ These flags work with `exec`, `e` and `run`. Most of the time you need none of t
 |---|---|
 | `--bind HOST[:CONTAINER[:ro\|rw]]` | Make a host path available inside the container. |
 | `--env KEY=VALUE` | Set an environment variable inside the container. |
-| `--fakeroot` | Appear as `root` inside the container. |
 | `--usage` | Print the time, CPU and memory the command used. `exec` and `run` only. |
 
 **`--bind`:**

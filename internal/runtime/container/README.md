@@ -43,7 +43,7 @@ Checks run before anything is locked or mounted. Each describes a container that
 - The writable overlay is the `.img`, the diff layer on top of the read-only `.sqf` overlays.
   - A directory holding `upper/` and `work/` counts as one too: `overlay create` installs into such a staging directory before packing it.
 - It is mounted writable only when requested, as a bare path. Every other `.sqf` or `.img` overlay is `:ro`.
-- A `:ro` or `:rw` typed on the overlay wins over `--writable`. The lock, fakeroot and `CNT_CONDA_WRITABLE` follow the mode it is mounted with.
+- A `:ro` or `:rw` typed on the overlay wins over `--writable`. The lock, the owner check and `CNT_CONDA_WRITABLE` follow the mode it is mounted with.
 - Writable adds no `--writable` to Apptainer.
 
 ## Overlay ordering
@@ -120,7 +120,7 @@ Root selection has already run, so ordering never decides which overlay becomes 
 - The current directory, the script's directory and the project root are refused with a comma or a colon in the path, at which Apptainer splits a bind. One with a comma passes when a parent is mounted.
 - A host path is followed through symlinks. A written container path is kept as written, and the target is not bound a second time.
 - `ro` on a bind whose container path is a link cannot be relied on. When the folder holding the link is mounted, the link is already there. Protecting files takes a read-only bind of their real path.
-- `#WRITABLE:` and `#FAKEROOT:` are flags, read from the script that runs. A job re-reads them, so they are never forwarded as flags.
+- `#WRITABLE:` is a flag, read from the script that runs. A job re-reads it, so it is never forwarded as a flag.
 - A configured bind that is no bind, cannot be filled in, or names a missing host path is skipped. One config serves hosts that differ.
 - It is checked when a container starts, not when it is set, since a value differs between hosts and sessions.
 - Any other missing host path is left to Apptainer, which stops the launch.

@@ -96,7 +96,7 @@ func Selected() (path, source string) {
 
 // Need is what a launch asks of its apptainer.
 type Need struct {
-	Fakeroot bool // The launch uses --fakeroot
+	Fakeroot bool // The launch uses --fakeroot, as a .def build does
 	Overlays bool // The launch mounts condatainer's overlays, which are zstd-compressed
 	// Union: the launch mounts a read-only .img. What it removed is marked in a way only fuse-overlayfs reads.
 	Union bool

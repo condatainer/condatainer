@@ -245,12 +245,13 @@ func TestCheckFlagEnv(t *testing.T) {
 	}
 }
 
-func TestRefuseNoEval(t *testing.T) {
+func TestRefuseApptainerFlags(t *testing.T) {
 	for flag, want := range map[string]error{
 		"--no-eval": errNoEval, "--no-eval=true": errNoEval, "--compat": errCompat, "--compat=1": errCompat,
-		"--no-eval=false": nil, "--compat=false": nil, "--no-env=FOO": nil,
+		"--fakeroot": errFakeroot, "--fakeroot=true": errFakeroot, "-f": errFakeroot, "-fc": errFakeroot,
+		"--no-eval=false": nil, "--compat=false": nil, "--fakeroot=false": nil, "--fusemount=x": nil, "--no-env=FOO": nil,
 	} {
-		if err := refuseNoEval([]string{"--nv", flag}); err != want {
+		if err := refuseApptainerFlags([]string{"--nv", flag}); err != want {
 			t.Errorf("%s: err = %v, want %v", flag, err, want)
 		}
 	}

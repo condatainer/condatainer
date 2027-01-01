@@ -481,7 +481,7 @@ func displayImgInfo(overlayPath string) error {
 	// Ownership section
 	fmt.Println(utils.StyleTitle("Ownership"))
 	if stats.UpperUID == 0 && stats.UpperGID == 0 {
-		fmt.Printf("  %-14s %s (use with --fakeroot)\n", "Inner Owner:", "root")
+		fmt.Printf("  %-14s %s\n", "Inner Owner:", "root")
 	} else if stats.UpperUID >= 0 {
 		fmt.Printf("  %-14s UID=%d GID=%d\n", "Inner Owner:", stats.UpperUID, stats.UpperGID)
 	} else {
@@ -802,11 +802,8 @@ func describeExt3(path string, doc *report.Inspection) error {
 	}
 	rec.Filesystem = fs
 
-	switch {
-	case stats.UpperUID == 0 && stats.UpperGID == 0:
-		rec.Owner = &report.Owner{Fakeroot: true}
-	case stats.UpperUID >= 0:
-		rec.Owner = &report.Owner{UID: &stats.UpperUID, GID: &stats.UpperGID}
+	if stats.UpperUID >= 0 {
+		rec.Owner = &report.Owner{UID: stats.UpperUID, GID: stats.UpperGID}
 	}
 	used, _ := stats.Usage()
 	rec.Usage = &report.Usage{Used: used, Total: stats.TotalBlocks * stats.BlockSize,

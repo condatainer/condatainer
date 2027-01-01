@@ -13,10 +13,9 @@ import (
 	"github.com/condatainer/condatainer/internal/utils"
 )
 
-// The needs of the three kinds of launch.
+// The needs of the two kinds of launch.
 var (
 	overlays = Need{Overlays: true}
-	fakeroot = Need{Fakeroot: true, Overlays: true}
 	build    = Need{Fakeroot: true}
 )
 
@@ -145,22 +144,6 @@ func TestNormalUsesLibexecAndNeverPath(t *testing.T) {
 	}
 }
 
-// A fakeroot exec uses Normal's apptainer: host_apptainer when set, else libexec's.
-func TestFakerootUsesNormals(t *testing.T) {
-	dir := withLibexecTier(t)
-	resetApptainerState(t)
-	libexecBin := writeFakeBin(t, dir, "apptainer", "apptainer version 1.5.4")
-	if bin, err := Resolve(fakeroot); err != nil || bin.Path != libexecBin {
-		t.Fatalf("Fakeroot with host_apptainer unset = %+v, %v; want %q", bin, err, libexecBin)
-	}
-
-	hostBin := writeFakeBin(t, t.TempDir(), "apptainer", "apptainer version 1.5.3")
-	systemApptainer(t, hostBin)
-	if bin, err := Resolve(fakeroot); err != nil || bin.Path != hostBin {
-		t.Errorf("Fakeroot with host_apptainer set = %+v, %v; want %q", bin, err, hostBin)
-	}
-}
-
 // A launch with a build's needs uses host_apptainer when set, else libexec's, and never one on PATH.
 func TestResolveBuildUsesHostWhenSetElseLibexec(t *testing.T) {
 	dir := withLibexecTier(t)
@@ -205,7 +188,7 @@ func writeHostBuildcfg(t *testing.T, suid string, withFakeroot bool) string {
 	return path
 }
 
-// A non-setuid host apptainer that ships its own fakeroot is replaced by libexec's for a launch with fakeroot, since PATH cannot override it.
+// A non-setuid host apptainer that ships its own fakeroot is replaced by libexec's for a build, since PATH cannot override it.
 // Without libexec's, with a setuid install, or with no fakeroot of its own, the host's is used.
 func TestResolveReplacesAHostThatShipsItsOwnFakeroot(t *testing.T) {
 	dir := withLibexecTier(t)
@@ -227,10 +210,8 @@ func TestResolveReplacesAHostThatShipsItsOwnFakeroot(t *testing.T) {
 		if want == "" {
 			want = host
 		}
-		for name, need := range map[string]Need{"build": build, "exec": fakeroot} {
-			if bin, err := Resolve(need); err != nil || bin.Path != want {
-				t.Errorf("%s, %s: Resolve = %+v, %v; want %q", c.name, name, bin, err, want)
-			}
+		if bin, err := Resolve(build); err != nil || bin.Path != want {
+			t.Errorf("%s: Resolve = %+v, %v; want %q", c.name, bin, err, want)
 		}
 	}
 
@@ -253,10 +234,8 @@ func TestResolveRefusesAnOldApptainerOnlyForOverlays(t *testing.T) {
 	old := writeFakeBin(t, t.TempDir(), "apptainer", "apptainer version 1.3.9")
 	systemApptainer(t, old)
 
-	for name, need := range map[string]Need{"run": overlays, "exec": fakeroot} {
-		if _, err := Resolve(need); err == nil || !strings.Contains(err.Error(), "zstd") || !strings.Contains(err.Error(), old) {
-			t.Errorf("%s: err = %v, want it to name zstd and %s", name, err, old)
-		}
+	if _, err := Resolve(overlays); err == nil || !strings.Contains(err.Error(), "zstd") || !strings.Contains(err.Error(), old) {
+		t.Errorf("err = %v, want it to name zstd and %s", err, old)
 	}
 	if _, err := Resolve(build); err != nil {
 		t.Errorf("a build has no floor: %v", err)
@@ -426,7 +405,7 @@ func TestResolveRefusesAnUnusableHostApptainer(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "no-apptainer")
 	systemApptainer(t, missing)
 
-	for name, need := range map[string]Need{"run": overlays, "exec": fakeroot, "build": build} {
+	for name, need := range map[string]Need{"run": overlays, "build": build} {
 		_, err := Resolve(need)
 		if !errors.Is(err, ErrHostApptainerUnusable) || !strings.Contains(err.Error(), missing) {
 			t.Errorf("%s: err = %v, want ErrHostApptainerUnusable naming %s", name, err, missing)

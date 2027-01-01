@@ -41,18 +41,15 @@ func TestBuildDropsInheritedBinds(t *testing.T) {
 	}
 }
 
-// A launch with fakeroot carries the toolchain's fakeroot first on PATH, and one without it carries nothing.
+// A build carries the toolchain's fakeroot first on PATH, and a launch without fakeroot carries nothing.
 // With no toolchain, PATH is left alone.
 func TestResolveCarriesTheToolchainFakeroot(t *testing.T) {
 	t.Setenv("PATH", "/usr/bin")
 	dir := withLibexecTier(t)
 	resetApptainerState(t)
 	writeFakeBin(t, dir, "apptainer", "apptainer version 1.5.4")
-	for name, need := range map[string]Need{"exec": fakeroot, "build": build} {
-		bin, err := Resolve(need)
-		if err != nil || len(bin.Env) != 0 {
-			t.Errorf("%s without the toolchain's fakeroot: Resolve = %+v, %v; want no extra environment", name, bin, err)
-		}
+	if bin, err := Resolve(build); err != nil || len(bin.Env) != 0 {
+		t.Errorf("without the toolchain's fakeroot: Resolve = %+v, %v; want no extra environment", bin, err)
 	}
 
 	helpers := filepath.Join(dir, "lib", "apptainer", "bin")
@@ -63,10 +60,8 @@ func TestResolveCarriesTheToolchainFakeroot(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"PATH=" + helpers + ":/usr/bin"}
-	for name, need := range map[string]Need{"exec": fakeroot, "build": build} {
-		if bin, err := Resolve(need); err != nil || !slices.Equal(bin.Env, want) {
-			t.Errorf("%s: Resolve env = %v, %v; want %v", name, bin.Env, err, want)
-		}
+	if bin, err := Resolve(build); err != nil || !slices.Equal(bin.Env, want) {
+		t.Errorf("Resolve env = %v, %v; want %v", bin.Env, err, want)
 	}
 	if bin, err := Resolve(overlays); err != nil || len(bin.Env) != 0 {
 		t.Errorf("a launch without fakeroot carries %v, %v; want nothing", bin.Env, err)

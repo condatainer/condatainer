@@ -30,12 +30,7 @@ func DescribeInitialCondaPackages(pkgs []string) string {
 //   - The caller provides the container root the install runs in.
 //   - binds makes the files that pkgs names visible to the install.
 //   - postInstallCmd runs in the staged overlay after the install (empty = skip).
-//   - fakeroot makes the image root-owned; without it a root uid/gid in opts means the current user.
-func CreateCondaOverlay(ctx context.Context, opts *ext3.CreateOptions, pkgs, binds []string, postInstallCmd string, fakeroot bool, io IO) error {
-	if !fakeroot && opts.UID == 0 && opts.GID == 0 {
-		opts.UID = os.Getuid()
-		opts.GID = os.Getgid()
-	}
+func CreateCondaOverlay(ctx context.Context, opts *ext3.CreateOptions, pkgs, binds []string, postInstallCmd string, io IO) error {
 	if len(pkgs) == 0 && postInstallCmd == "" {
 		return ext3.CreateDirectly(ctx, opts)
 	}
@@ -73,11 +68,11 @@ func CreateCondaOverlay(ctx context.Context, opts *ext3.CreateOptions, pkgs, bin
 	// against the destination and mounted explicitly.
 	snapshot := container.LookupSnapshot(opts.Path).Path
 
-	if err := InitCondaEnv(ctx, overlayDir, snapshot, pkgs, binds, fakeroot, io); err != nil {
+	if err := InitCondaEnv(ctx, overlayDir, snapshot, pkgs, binds, io); err != nil {
 		return err
 	}
 	if postInstallCmd != "" {
-		if err := RunPostInstall(ctx, overlayDir, snapshot, postInstallCmd, fakeroot, io); err != nil {
+		if err := RunPostInstall(ctx, overlayDir, snapshot, postInstallCmd, io); err != nil {
 			return fmt.Errorf("post-install failed: %w", err)
 		}
 	}
@@ -87,7 +82,7 @@ func CreateCondaOverlay(ctx context.Context, opts *ext3.CreateOptions, pkgs, bin
 // InitCondaEnv creates a new conda environment inside imgPath with `condatainer env install`, then cleans the micromamba package cache to shrink the overlay.
 //   - Use it for the first environment on a fresh image. InstallPackages adds to an existing one.
 //   - snapshot, when non-empty, is mounted read-only beneath imgPath. Pass container.LookupSnapshot's result when imgPath is a staging directory that will not autoload one (see CreateCondaOverlay). Otherwise "".
-func InitCondaEnv(ctx context.Context, imgPath, snapshot string, pkgs, binds []string, fakeroot bool, io IO) error {
+func InitCondaEnv(ctx context.Context, imgPath, snapshot string, pkgs, binds []string, io IO) error {
 	if len(pkgs) == 0 {
 		return nil
 	}
@@ -97,7 +92,6 @@ func InitCondaEnv(ctx context.Context, imgPath, snapshot string, pkgs, binds []s
 	if err := Run(ctx, Options{
 		Overlays:    overlays,
 		WritableImg: true,
-		Fakeroot:    fakeroot,
 		Command:     cmd,
 		BindPaths:   binds,
 		HidePrompt:  true,
@@ -108,7 +102,6 @@ func InitCondaEnv(ctx context.Context, imgPath, snapshot string, pkgs, binds []s
 	_ = Run(ctx, Options{
 		Overlays:    overlays,
 		WritableImg: true,
-		Fakeroot:    fakeroot,
 		Command:     []string{container.BoundExecPath, "env", "clean", "-a", "-y", "-q"},
 		HidePrompt:  true,
 	}, IO{})
@@ -135,22 +128,20 @@ func condaScratchOverlays(imgPath, snapshot string) []string {
 
 // InstallPackages installs additional conda packages into an existing base
 // environment inside imgPath using `condatainer env install` (respects the overlay's .condarc channels).
-func InstallPackages(ctx context.Context, imgPath string, pkgs []string, fakeroot bool, io IO) error {
+func InstallPackages(ctx context.Context, imgPath string, pkgs []string, io IO) error {
 	return Run(ctx, Options{
 		Overlays:    []string{imgPath},
 		WritableImg: true,
-		Fakeroot:    fakeroot,
 		Command:     append([]string{container.BoundExecPath, "env", "install", "-y"}, pkgs...),
 		HidePrompt:  true,
 	}, io)
 }
 
 // RemovePackages removes conda packages from the base environment inside imgPath.
-func RemovePackages(ctx context.Context, imgPath string, pkgs []string, fakeroot bool, io IO) error {
+func RemovePackages(ctx context.Context, imgPath string, pkgs []string, io IO) error {
 	return Run(ctx, Options{
 		Overlays:    []string{imgPath},
 		WritableImg: true,
-		Fakeroot:    fakeroot,
 		Command:     append([]string{container.BoundExecPath, "env", "remove", "-y"}, pkgs...),
 		HidePrompt:  true,
 	}, io)
@@ -158,11 +149,10 @@ func RemovePackages(ctx context.Context, imgPath string, pkgs []string, fakeroot
 
 // RunPostInstall runs an arbitrary command inside imgPath after package
 // installation. snapshot is as in InitCondaEnv.
-func RunPostInstall(ctx context.Context, imgPath, snapshot, postCmd string, fakeroot bool, io IO) error {
+func RunPostInstall(ctx context.Context, imgPath, snapshot, postCmd string, io IO) error {
 	return Run(ctx, Options{
 		Overlays:    condaScratchOverlays(imgPath, snapshot),
 		WritableImg: true,
-		Fakeroot:    fakeroot,
 		Command:     []string{"bash", "-c", postCmd},
 		HidePrompt:  true,
 	}, io)

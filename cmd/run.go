@@ -47,7 +47,6 @@ var (
 	runEnvSettings  []string
 	runSlots        []string
 	runBindPaths    []string
-	runFakeroot     bool
 	runStdout       string
 	runStderr       string
 	runAfterOK      []string
@@ -92,7 +91,7 @@ const (
 //   - A new run flag must be listed here, and TestEveryRunFlagHasAUse fails until it is.
 //   - Help lists the container flags under "Container Flags:" and all others under "Job Flags:".
 var runFlagUses = map[string]runFlagUse{
-	"writable": runFlagContainer, "fakeroot": runFlagContainer, "env": runFlagContainer,
+	"writable": runFlagContainer, "env": runFlagContainer,
 	"slot": runFlagContainer, "bind": runFlagContainer, usage.Flag: runFlagContainer,
 	"project": runFlagContainer, "no-project": runFlagContainer,
 
@@ -171,7 +170,6 @@ Overlay headers:
 Container headers:
   #BIND: host:container   Bind mount, repeatable. $VAR is filled in
   #WRITABLE:              Mount .img overlays writable
-  #FAKEROOT:              Run with fakeroot privileges
 
 Job headers:
   #NRANK: 8               MPI ranks; CPUs, memory and GPUs are per rank
@@ -223,7 +221,6 @@ func init() {
 	runCmd.Flags().StringArrayVar(&runEnvSettings, "env", nil, "Set environment variable KEY=VALUE (repeatable)")
 	runCmd.Flags().StringArrayVar(&runSlots, "slot", nil, "Overlay for a #SLOT:, as NAME=OVERLAY (repeatable)")
 	runCmd.Flags().StringSliceVar(&runBindPaths, "bind", nil, "Bind mount HOST[:CONTAINER[:ro|rw]] (repeatable)")
-	runCmd.Flags().BoolVarP(&runFakeroot, "fakeroot", "f", false, "Run with fakeroot privileges")
 	runCmd.Flags().IntVarP(&runCPU, "cpu", "c", 0, "Override CPUs (per rank in an MPI job)")
 	runCmd.Flags().StringVarP(&runMem, "mem", "m", "", "Override memory (per rank in an MPI job); a bare number is GiB")
 	runCmd.Flags().StringVarP(&runTime, "time", "t", "", "Override walltime; a bare number is hours")
@@ -848,10 +845,9 @@ func readRunScript(script, shown string) runscript.Header {
 	return header
 }
 
-// applyScriptHeaders adds the script's #WRITABLE: and #FAKEROOT: to the run options.
+// applyScriptHeaders adds the script's #WRITABLE: to the run options.
 func applyScriptHeaders(header runscript.Header) {
 	runWritableImg = runWritableImg || header.Writable
-	runFakeroot = runFakeroot || header.Fakeroot
 }
 
 // startBinds is the binds of a run that starts here: the #BIND: lines filled in from the environment, then the --bind values.
@@ -1078,7 +1074,7 @@ func mountRefusals(overlays []string) []string {
 		case err != nil:
 		case utils.IsImg(overlay):
 			if err = image.CheckAvailable(overlay, runWritableImg); err == nil {
-				_, _, err = container.AutoEnableFakeroot(overlay, runWritableImg, runFakeroot)
+				err = container.CheckImageOwner(overlay, runWritableImg)
 			}
 		case utils.IsSif(overlay):
 			err = sif.RequireBash(overlay)
@@ -1263,7 +1259,6 @@ func runLocally(ctx context.Context, contentScript, projectRoot string, overlays
 		WritableImg:  runWritableImg,
 		EnvSettings:  slices.Concat(resourceEnvSettings(specs), []string{runTmpDirSetting()}, runEnvSettings),
 		BindPaths:    bindPaths,
-		Fakeroot:     runFakeroot,
 		BaseImage:    runBaseImage,
 		HidePrompt:   true,
 		GpuRequested: gpuRequested,
@@ -1486,7 +1481,7 @@ func printDryRunSummary(ctx context.Context, header runscript.Header, contentScr
 
 	// Container args
 	binds := listedBinds(header, specs)
-	hasContainerArgs := len(runEnvSettings) > 0 || len(binds) > 0 || runFakeroot || runWritableImg
+	hasContainerArgs := len(runEnvSettings) > 0 || len(binds) > 0 || runWritableImg
 	if hasContainerArgs {
 		fmt.Printf("%s\n", utils.StyleTitle("Container args:"))
 		for _, env := range runEnvSettings {
@@ -1494,9 +1489,6 @@ func printDryRunSummary(ctx context.Context, header runscript.Header, contentScr
 		}
 		for _, bind := range binds {
 			fmt.Printf("  Bind:       %s\n", bind)
-		}
-		if runFakeroot {
-			fmt.Printf("  Fakeroot:   yes\n")
 		}
 		if runWritableImg {
 			fmt.Printf("  Writable:   yes\n")

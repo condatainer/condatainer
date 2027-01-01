@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/helper"
 	"github.com/condatainer/condatainer/internal/helper/helperscript"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
@@ -43,6 +44,7 @@ func TestPrintLaunchSpecShowsEachResolvedValue(t *testing.T) {
 	dir := t.TempDir()
 	plan := launchPlan(t, dir)
 	plan.Options.EnvImg = filepath.Join(dir, "env.img")
+	plan.EnvVars = []meta.EnvVar{{Key: "R_LIBS_USER", Value: "/cnt_pkg/R/%v"}}
 	plan.Params = map[string]string{"auth": "github"}
 	plan.Slots = []helper.SlotMount{{Binding: mount.Binding{Decl: mount.Decl{Name: "r"}, Requested: "r/4.4"}, Name: "r/4.4.3"}}
 
@@ -52,6 +54,7 @@ func TestPrintLaunchSpecShowsEachResolvedValue(t *testing.T) {
 		"  CPUs        4 (saved)\n",
 		"  Memory      16G\n",
 		"  Env         ./env.img\n",
+		"  Job sets    R_LIBS_USER=/cnt_pkg/R/%v in env.img.env\n",
 		"  Slot r      r/4.4.3 (saved)\n",
 		"  Param auth  github\n",
 	} {

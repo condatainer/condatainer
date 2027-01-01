@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/condatainer/condatainer/internal/helper"
+	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/server"
 	"github.com/condatainer/condatainer/internal/utils"
@@ -105,6 +106,9 @@ func PrintLaunchSpec(w io.Writer, plan *helper.RunPlan, problem error, saved []s
 	installs = append(append(installs, prepare.Pins...), prepare.Overlays...)
 	if len(installs) > 0 {
 		add("Job installs", strings.Join(installs, ", "), "")
+	}
+	for _, v := range plan.EnvVars {
+		add("Job sets", notation.FormatAssignment(v.Key, v.Value, "")+" in "+filepath.Base(opts.EnvImg)+".env", "")
 	}
 
 	var missing *helper.ErrMissingValues

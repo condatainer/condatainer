@@ -137,3 +137,11 @@ func TestABuildFromAListInstallsItsPipPackages(t *testing.T) {
 		t.Errorf("the list for pip = %q (%v)", got, err)
 	}
 }
+
+func TestACondaFileWithALocalPipPackageIsRefused(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "env.yml")
+	writeTestFile(t, file, "dependencies:\n  - pip\n  - pip:\n    - -r requirements.txt\n")
+	if _, err := NewCondaObjectWithSource("x", file, t.TempDir(), false); !errors.Is(err, conda.ErrPipLocal) {
+		t.Errorf("error = %v, want ErrPipLocal", err)
+	}
+}

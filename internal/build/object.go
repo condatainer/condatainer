@@ -1145,6 +1145,11 @@ func newCondaObject(nameVersion, file string, packages []string, imagesDir strin
 	}
 	base.buildType = BuildTypeConda
 	base.setCondaSpec()
+	if input := base.spec.Source.Conda.File; input != nil {
+		if err := conda.CheckPip(input.Data); err != nil {
+			return nil, err
+		}
+	}
 	return base, nil
 }
 

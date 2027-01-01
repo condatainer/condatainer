@@ -86,7 +86,7 @@ func Prepare(ctx context.Context, options Options) (*Plan, error) {
 
 	// Resolved last, once fakeroot is final: fakeroot (explicit or
 	// auto-enabled) is refused inside a container.
-	bin, err := apptainer.Resolve(apptainer.Need{Fakeroot: fakeroot, Overlays: true})
+	bin, err := apptainer.Resolve(apptainer.Need{Fakeroot: fakeroot, Overlays: true, Union: mountsReadOnlyImg(setupResult.OverlayArgs)})
 	if err != nil {
 		if config.IsInsideContainer() {
 			return nil, fmt.Errorf("cannot start a nested container: %w", err)
@@ -186,6 +186,14 @@ func Prepare(ctx context.Context, options Options) (*Plan, error) {
 		LockPaths:   lockPaths,
 		HostRun:     relay,
 	}, nil
+}
+
+// mountsReadOnlyImg reports whether an --overlay argument mounts an .img, or a directory with the layout of one, read-only.
+func mountsReadOnlyImg(overlayArgs []string) bool {
+	return slices.ContainsFunc(overlayArgs, func(arg string) bool {
+		path, readOnly := strings.CutSuffix(arg, ":ro")
+		return readOnly && (utils.IsImg(path) || utils.DirExists(path))
+	})
 }
 
 // commandCheck stops with exit code 127 when the container has no command of the name. A path is left to exec, which reports it.

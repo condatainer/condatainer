@@ -33,6 +33,8 @@ var EnvPrefixes = []string{"APPTAINER_", "APPTAINERENV_", "SINGULARITY_", "SINGU
 type Bin struct {
 	Path string
 	Env  []string // Added to the environment of every launch, ahead of the launch's own
+	// UnionSettings is the settings file to start from when a launch must mount its overlays through fuse-overlayfs, else "".
+	UnionSettings string
 }
 
 // insideContainer is config.IsInsideContainer, replaceable by tests.
@@ -96,12 +98,15 @@ func Selected() (path, source string) {
 type Need struct {
 	Fakeroot bool // The launch uses --fakeroot
 	Overlays bool // The launch mounts condatainer's overlays, which are zstd-compressed
+	// Union: the launch mounts a read-only .img. What it removed is marked in a way only fuse-overlayfs reads.
+	Union bool
 }
 
 // Resolve returns the apptainer Selected names, checked for the launch's need.
 //   - Overlays refuses a host apptainer below the zstd floor.
 //   - Fakeroot: a non-setuid host apptainer that ships its own fakeroot is replaced by libexec's, when installed, with a warning.
 //     The toolchain's fakeroot goes first on PATH, carried in Bin.Env.
+//   - Union: a host apptainer that cannot be told to use fuse-overlayfs is replaced the same way. With nothing to replace it, the launch goes on with a warning.
 func Resolve(need Need) (Bin, error) {
 	if bad := toolpath.InvalidHostApptainer(); bad != "" && !insideContainer() {
 		return Bin{}, fmt.Errorf("%w: %q is not an executable file or a command on PATH. Fix it, or remove it with `condatainer config remove host_apptainer`", ErrHostApptainerUnusable, bad)
@@ -111,22 +116,42 @@ func Resolve(need Need) (Bin, error) {
 	case "":
 		return Bin{}, unusable(nil)
 	case SourceToolchain:
-		return withFakeroot(Bin{Path: path}, need), nil
+		return withUnion(withFakeroot(Bin{Path: path}, need), need), nil
 	}
 	bin, err := hostBin()
 	if err != nil {
 		return Bin{}, unusable(err)
 	}
-	if libexecPath, ok := libexec.ApptainerPath(); ok && need.Fakeroot && bin.shipsOwnFakeroot() {
-		warnOwnFakeroot(bin.Path)
-		return withFakeroot(Bin{Path: libexecPath}, need), nil
+	if libexecPath, ok := libexec.ApptainerPath(); ok {
+		replace := false
+		if need.Fakeroot && bin.shipsOwnFakeroot() {
+			warnOwnFakeroot(bin.Path)
+			replace = true
+		} else if need.Union && bin.unionSettings() == "" {
+			warnUnion(bin.Path, "Using the toolchain's apptainer.")
+			replace = true
+		}
+		if replace {
+			return withUnion(withFakeroot(Bin{Path: libexecPath}, need), need), nil
+		}
 	}
 	if need.Overlays {
 		if err := bin.requireZstd("exec"); err != nil {
 			return Bin{}, unusable(err)
 		}
 	}
-	return withFakeroot(bin, need), nil
+	return withUnion(withFakeroot(bin, need), need), nil
+}
+
+// withUnion sets the settings file to start from when need asks for fuse-overlayfs, or warns when bin has none.
+func withUnion(bin Bin, need Need) Bin {
+	if !need.Union {
+		return bin
+	}
+	if bin.UnionSettings = bin.unionSettings(); bin.UnionSettings == "" {
+		warnUnion(bin.Path, "Removed files and packages can show up again.")
+	}
+	return bin
 }
 
 // fuse2fsProblem is replaceable by tests.

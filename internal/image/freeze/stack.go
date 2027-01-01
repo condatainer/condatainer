@@ -85,7 +85,7 @@ type stackedPlan struct {
 // planStacked works out the deletions and roots for packing the image over the
 // snapshot listed in snapshotNodes.
 //   - The image's own deletions are injected, including its char 0:0 nodes, since a union swallows them.
-//   - The snapshot's own whiteouts are injected too, unless the image recreates the path or hides its parent.
+//   - The snapshot's own whiteouts are injected too, unless the image recreates the path or hides its parent, or they are inside the environment.
 //   - What the snapshot holds under a directory the image replaced is excluded, since the union cannot see a mark kept in a trusted.* attribute.
 //   - The snapshot's own metadata directory is not a root. The new archive gets its own.
 //   - A whiteout is injected only where its parent exists in the merged view, since mksquashfs cannot define a node under a missing directory.
@@ -113,7 +113,7 @@ func planStacked(snapshotNodes []archiveNode, entries []ext3.Entry, tr Translati
 		if _, kept := provided[n.Path]; !kept && !n.IsWhiteout() && underOpaque(n.Path, opaque) {
 			out.Exclude = append(out.Exclude, n.Path)
 		}
-		if !n.IsWhiteout() || deleted[n.Path] {
+		if !n.IsWhiteout() || deleted[n.Path] || inEnv(n.Path) {
 			continue
 		}
 		if _, recreated := provided[n.Path]; recreated {
@@ -236,15 +236,10 @@ func packStacked(ctx context.Context, opts PackOptions, img, target, stage, mksq
 	if err := os.Chmod(dirs["upper"], 0o755); err != nil {
 		return meta.BuildTools{}, fmt.Errorf("stage upper: %w", err)
 	}
-	// Excluded by pattern, since an exclude without -wildcards must exist and also takes every hard link of the file.
-	for i, p := range plan.Translation.Exclude {
-		plan.Translation.Exclude[i] = patternEscaper.Replace(p)
-	}
-	args, err := stageTranslation(stage, "", plan.Translation)
+	args, err := stageTranslation(stage, plan.Translation)
 	if err != nil {
 		return meta.BuildTools{}, err
 	}
-	args = append(args, "-wildcards")
 	script := stackedScript(dirs["merged"], plan.Sources,
 		packScript([]string{`"${srcs[@]}"`}, target, args, opts, mksquashfsBin))
 

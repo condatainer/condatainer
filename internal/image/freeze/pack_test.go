@@ -137,6 +137,38 @@ write /dev/null ".wh.my tool"`)
 	}
 }
 
+// A deletion inside the environment leaves no trace in the archive, whichever form marks it. One of a base file that is a hard link of it stays.
+func TestPackLeavesOutWhiteoutsInsideTheEnvironment(t *testing.T) {
+	requireSquashfs(t)
+	t.Parallel()
+	img := newImage(t, `cd upper
+mkdir usr
+mkdir cnt_env
+cd cnt_env
+mknod gone c 0 0
+mknod "odd [1]*" c 0 0
+ln gone /upper/usr/gone
+set_inode_field gone links_count 2
+write /dev/null .wh.removed
+write /dev/null kept`)
+	nodes, err := readArchive(context.Background(), packImage(t, img))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, n := range nodes {
+		p := n.Path
+		if n.IsWhiteout() {
+			p += " deleted"
+		}
+		got = append(got, p)
+	}
+	slices.Sort(got)
+	if want := []string{"cnt_env", "cnt_env/kept", "usr", "usr/gone deleted"}; !slices.Equal(got, want) {
+		t.Errorf("archive holds %q, want %q", got, want)
+	}
+}
+
 // A TMPDIR that is not in the job does not stop the pack.
 func TestPackWithATmpdirTheJobDoesNotSee(t *testing.T) {
 	requireSquashfs(t)

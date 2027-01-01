@@ -118,3 +118,22 @@ func TestPrepareDropsInheritedBindsWhenIsolated(t *testing.T) {
 		plan.Close()
 	}
 }
+
+func TestMountsReadOnlyImg(t *testing.T) {
+	dir := t.TempDir()
+	for _, c := range []struct {
+		args []string
+		want bool
+	}{
+		{nil, false},
+		{[]string{"/a/app.sqf:ro", "/a/env.sqf:ro"}, false},
+		{[]string{"/a/env.sqf:ro", "/a/env.img"}, false},
+		{[]string{"/a/env.sqf:ro", "/a/env.img:ro"}, true},
+		{[]string{dir + ":ro"}, true},
+		{[]string{dir}, false},
+	} {
+		if got := mountsReadOnlyImg(c.args); got != c.want {
+			t.Errorf("mountsReadOnlyImg(%q) = %v, want %v", c.args, got, c.want)
+		}
+	}
+}

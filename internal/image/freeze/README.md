@@ -88,6 +88,8 @@
   - A snapshot whiteout is skipped when the `.img` recreates the path, or hides a directory above it. A pseudo-file cannot sit under a missing directory.
 - The union does not see a folder the kernel's overlayfs marked as replaced, since a `trusted.*` attribute is hidden from it. What the snapshot holds there is excluded from the pack.
 - A deletion stays a whiteout even where nothing beneath it needs one, since the base may hold the same path.
+  - Inside `/cnt_env` it does not, since no base has that folder. The kernel's overlay lists the name of a whiteout when only one layer has the folder, and pip and micromamba read those names.
+- A file is excluded by pattern. An exclude by path takes every hard link of the file, and the kernel's overlay hard-links its whiteouts.
 - The snapshot's own `.cnt` metadata is not carried. The new archive gets its own.
 - Its variables are carried, with the `.env`'s over them. A new `.img` has no `.env` that holds them.
   - They are written as `NAME=value` lines, a value quoted only when it holds `##`, has a blank at an end or starts with a quote. A read gives every value back.

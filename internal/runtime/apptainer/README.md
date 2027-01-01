@@ -6,6 +6,7 @@
   - Every artifact is zstd, which only apptainer `>= 1.4` can mount.
 - The caller says what the launch needs, and `Resolve` returns the binary. The launch carries it in `Bin`. `exec.Prepare` asks once fakeroot is final.
   - `Overlays`: the launch mounts condatainer's overlays. A host apptainer is refused below the floor, and the refusal names the way out, since a later failure inside Apptainer's mount step would not.
+  - `Union`: the launch mounts a read-only `.img`, as "Read-only images" says.
   - `Fakeroot`: the launch uses `--fakeroot`. An explicit flag, a fakeroot turned on for a writable `.img`, and a `.def` build all need it.
 - The binary is the `host_apptainer` when set, else libexec's. A `host_apptainer` that cannot be run is `ErrHostApptainerUnusable`, never replaced by libexec's, since the user chose it. `Selected` names it and its source without running anything, for the startup warning and the debug line. No apptainer on `PATH` is ever used, so which one runs is always something the user chose.
   - Inside a container only libexec's is used. The host's cannot be assumed to be there, or to be configured the way the host's is.
@@ -48,6 +49,19 @@
   - The suggestion is the `host_apptainer` command. An apptainer on `PATH` is never used without it.
   - A refused `host_apptainer` gets none, since it was the user's own choice.
 - A sysctl does not decide that a binary is blocked. It says a limit is on, not whether this binary is allowed. It only gates the vague message and picks the advice.
+
+## Read-only images
+
+- A launch with a read-only `.img` mounts its overlays through `fuse-overlayfs`, as a writable one does.
+  - `fuse-overlayfs` marks a removed file with a `.wh.<name>` file. The kernel's overlay takes that for a normal file, so what was removed comes back.
+  - It covers a file of the OS, a module or the snapshot alike, since one union holds them all.
+- It costs a slower start and a slower first listing. A launch with only `.sqf` overlays stays on the kernel's overlay, since a frozen artifact holds marks the kernel reads.
+- The image is not searched for marks first. That would read every name in it at each start.
+- The marks are not rewritten in the image after a session. A killed session would leave it half done, and an image in use or protected cannot be written.
+- Apptainer takes the driver only from its settings file, so the launch gets a copy of the one it would read, with that line changed.
+  - The copy goes to the temporary directory, since libexec can be read-only.
+- A setuid apptainer refuses a settings file of the user. Such a `host_apptainer`, or one without `fuse-overlayfs`, is replaced by libexec's for the launch, with one warning.
+  - Without the toolchain the launch goes on and warns, since most environments remove nothing.
 
 ## Writable images
 

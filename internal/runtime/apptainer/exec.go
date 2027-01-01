@@ -44,7 +44,16 @@ func Exec(ctx context.Context, imagePath string, command []string, opts *ExecOpt
 		return ErrNotResolved
 	}
 
-	args := []string{"exec"}
+	var args []string
+	if opts.Bin.UnionSettings != "" {
+		settings, err := writeUnionSettings(opts.Bin.UnionSettings)
+		if err != nil {
+			return err
+		}
+		defer os.Remove(settings)
+		args = append(args, "--config", settings)
+	}
+	args = append(args, "exec")
 
 	for _, bind := range opts.Bind {
 		args = append(args, "--bind", bind)

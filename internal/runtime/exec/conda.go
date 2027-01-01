@@ -28,9 +28,10 @@ func DescribeInitialCondaPackages(pkgs []string) string {
 //   - With nothing to install it writes a blank image there, and Conda is set up on the first install.
 //   - Otherwise it checks the host tools and micromamba, installs into a directory overlay on local tmp, then packs that into the image at opts.Path.
 //   - The caller provides the container root the install runs in.
+//   - binds makes the files that pkgs names visible to the install.
 //   - postInstallCmd runs in the staged overlay after the install (empty = skip).
 //   - fakeroot makes the image root-owned; without it a root uid/gid in opts means the current user.
-func CreateCondaOverlay(ctx context.Context, opts *ext3.CreateOptions, pkgs []string, postInstallCmd string, fakeroot bool, io IO) error {
+func CreateCondaOverlay(ctx context.Context, opts *ext3.CreateOptions, pkgs, binds []string, postInstallCmd string, fakeroot bool, io IO) error {
 	if !fakeroot && opts.UID == 0 && opts.GID == 0 {
 		opts.UID = os.Getuid()
 		opts.GID = os.Getgid()
@@ -72,7 +73,7 @@ func CreateCondaOverlay(ctx context.Context, opts *ext3.CreateOptions, pkgs []st
 	// against the destination and mounted explicitly.
 	snapshot := container.LookupSnapshot(opts.Path).Path
 
-	if err := InitCondaEnv(ctx, overlayDir, snapshot, pkgs, fakeroot, io); err != nil {
+	if err := InitCondaEnv(ctx, overlayDir, snapshot, pkgs, binds, fakeroot, io); err != nil {
 		return err
 	}
 	if postInstallCmd != "" {
@@ -86,7 +87,7 @@ func CreateCondaOverlay(ctx context.Context, opts *ext3.CreateOptions, pkgs []st
 // InitCondaEnv creates a new conda environment inside imgPath with `condatainer env install`, then cleans the micromamba package cache to shrink the overlay.
 //   - Use it for the first environment on a fresh image. InstallPackages adds to an existing one.
 //   - snapshot, when non-empty, is mounted read-only beneath imgPath. Pass container.LookupSnapshot's result when imgPath is a staging directory that will not autoload one (see CreateCondaOverlay). Otherwise "".
-func InitCondaEnv(ctx context.Context, imgPath, snapshot string, pkgs []string, fakeroot bool, io IO) error {
+func InitCondaEnv(ctx context.Context, imgPath, snapshot string, pkgs, binds []string, fakeroot bool, io IO) error {
 	if len(pkgs) == 0 {
 		return nil
 	}
@@ -98,6 +99,7 @@ func InitCondaEnv(ctx context.Context, imgPath, snapshot string, pkgs []string, 
 		WritableImg: true,
 		Fakeroot:    fakeroot,
 		Command:     cmd,
+		BindPaths:   binds,
 		HidePrompt:  true,
 	}, io); err != nil {
 		return err

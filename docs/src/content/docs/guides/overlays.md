@@ -207,6 +207,19 @@ condatainer create -f environment.yml  # Conda environment file
 condatainer create -f spec.txt         # Conda explicit spec
 ```
 
+A Conda environment file can also list Python packages for `pip`, by name or by address:
+
+```yaml title="environment.yml"
+dependencies:
+  - python=3.12
+  - pip
+  - pip:
+      - cowsay==6.1
+      - git+https://github.com/benjaminp/six@1.17.0
+```
+
+`create -f` reads only this one file, so write each package in it. For a package in a folder of yours, or a list in a `requirements.txt`, make a [writable environment](environments.md), install it there with `pip`, and [freeze it](environments.md#freeze).
+
 `--desc` sets the description that `condatainer list --desc` shows for the overlay:
 
 ```bash

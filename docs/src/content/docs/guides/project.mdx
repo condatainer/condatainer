@@ -231,8 +231,15 @@ condatainer project registry push --dry-run
 condatainer project registry push
 ```
 
-- `env.sqf` needs this step. It has no recipe and no list of packages to build it from, so others can only download it. The other overlays can also be built again from the lock.
+**Why push them:** a pushed overlay has every package inside, so others get exactly the same files.
+
+- `env.sqf` can only be shared this way. It has no recipe and no list of packages to build it from.
+- The other overlays can also be built again from the lock, but only while their packages can still be downloaded.
+
+**Who can download them:**
+
 - On GitHub, a new package can be private at first. To make it public, open the package and go to **Package settings** → **Change visibility**.
+- Everyone who can download an overlay can read the code in it. If you installed a package from a private Git repository, keep the overlay in a private registry.
 - Some apps may not be shared in public, and `push` refuses those. See [Registry details](project-details.mdx#registry-details).
 
 ### Push the code

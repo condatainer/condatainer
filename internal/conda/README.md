@@ -69,7 +69,10 @@
 
 - A Conda app embeds `explicit.txt` and `environment.yml`, read from the environment that was installed, not from a second solve.
 - Together they are the artifact's identity and equivalence. `sha256sum` on either reproduces a key by hand.
-- Both are written from the files of the environment, by one piece of code. `micromamba env export` is not used for them.
+- The aim is that two overlays with different packages never share an identity. Building one again is best effort, since a server can drop a package.
+  - An overlay that is pushed or copied keeps the exact files.
+- Both are written from the files of the environment, by one piece of code. `micromamba env export` is not used for them, nor for `overlay export` and `env export`.
+  - It leaves the `pip` packages out of an explicit list, and gives one from Git by its version only.
   - It prints only the MD5 of a package.
   - A Micromamba upgrade that reorders or re-spaces its output would move every later key.
 - `name:` and `prefix:` are left out. They describe a local environment, not the packages.
@@ -84,8 +87,11 @@
 
 ## Packages from pip
 
-- `explicit.txt` has one `# pip <name> @ <link>` line for each. Two overlays that differ only in them would otherwise share an identity.
-  - It is the form of `conda-lock`. Conda and Micromamba take the line for a comment, so the file stays a list that other tools read.
+- `explicit.txt` has one `pip <name> @ <link>` line for each. Two overlays that differ only in them would otherwise share an identity.
+- It starts with `@CONDATAINER-EXPLICIT`, so that Conda and Micromamba refuse it. They would leave out the `pip` packages of a list they can read, and report success.
+  - The list in an overlay always starts so, also without `pip` packages. There is one form to hash.
+  - `overlay export -e` writes `@EXPLICIT` when there are no `pip` packages, since any tool can then use the list.
+  - `create -f` and `env install -f` take Conda's own `@EXPLICIT` list too.
 - A package is from pip when its record in `site-packages` is in no `conda-meta` file.
 - That record has no link for a package from an index, so a build sets `PIP_REPORT`, and the exact file comes from there.
   - pip before 22.2 writes no report. The line is then `<name>==<version>`, or the Git address and commit.
@@ -96,7 +102,7 @@
 - A package from a local path has no line that another machine can use.
   - `create -f` refuses one in the file, and a requirements file too. The build sees only the Conda file, and records it as its source.
   - One that arrives another way, such as a wheel folder set through `APPTAINERENV_`, leaves the overlay without the two lists and without keys.
-- Micromamba skips the lines, so CondaTainer runs pip for them after it, in a build and in `env install`.
+- Micromamba gets the Conda packages as a plain `@EXPLICIT` list, and pip runs after it, in a build and in `env install`.
   - `--no-deps`, since the list already has every package.
   - pip checks the SHA-256 in a link, and Micromamba the one after a Conda link.
   - Micromamba exits with 0 when a person answers "no". pip runs only when the Conda packages of the list are there.

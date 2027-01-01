@@ -31,15 +31,40 @@ The next sections show which changes give a new build another key, for each type
 
 ## Conda packages
 
-This is an overlay such as `salmon/2.7.0`, or one you build from a Conda file. Conda installs the package you ask for and the libraries it needs. All of them count, not only the one you asked for.
+This is an overlay such as `salmon/2.7.0`, or one you build from a Conda file. Conda installs the package you ask for and the libraries it needs. All of them count, not only the one you asked for. Python packages that a Conda file installs with `pip` count too.
 
 | What changed | Identity | Equivalence |
 |---|---|---|
 | A library was rebuilt, with the same version | Changes | Same |
 | A package or library has another version | Changes | Changes |
+| A `pip` package has another version or Git commit | Changes | Changes |
 | The Conda channels | Changes | Changes |
 
 For example, `libgcc` 16.2.0 is a library of Salmon. A new build of `libgcc` 16.2.0 gives an equivalent overlay, and `libgcc` 16.3.0 does not.
+
+### The list behind the identity
+
+The identity of a Conda overlay is the SHA-256 checksum, a fingerprint, of a list of its exact packages. To see the packages of an overlay, such as `tools.sqf`:
+
+```bash
+condatainer overlay export tools.sqf -e
+```
+
+```text
+@CONDATAINER-EXPLICIT
+https://conda.anaconda.org/conda-forge/linux-64/bzip2-1.0.8-hda65f42_10.conda#1a0d382c515e...
+https://conda.anaconda.org/conda-forge/linux-64/libffi-3.7.0-h81df57d_1.conda#c8c7583ef063...
+...
+pip cowsay @ https://files.pythonhosted.org/.../cowsay-6.1-py3-none-any.whl#sha256=274b1e6fc1b9...
+pip six @ git+https://github.com/benjaminp/six@ebd9b3af9024...
+```
+
+- A Conda package has its address and the checksum of its file.
+- A `pip` package has a line that starts with `pip`, with the address and checksum of its file, or its Git commit.
+
+This is an extended form of Conda's explicit list, with the `pip` packages added. Only `condatainer` can read it. For `conda` and `micromamba`, [export an `environment.yml`](environments.md#export-the-conda-environment).
+
+An overlay without `pip` packages gives a normal Conda list, which starts with `@EXPLICIT`.
 
 ## Data and apps from a recipe
 

@@ -366,6 +366,8 @@ unset GOPATH
 
 The variable is then unset when you use the pair, and the next freeze leaves it out of the new `env.sqf`.
 
+An `unset` line also keeps a [helper](helper.mdx#use-the-dashboard) from adding that variable, with or without a snapshot.
+
 ### Fix ownership
 
 The files in an `.img` belong to the user who created it, and only that user can open it as writable. To use an `.img` that you got from someone else, make its files yours:

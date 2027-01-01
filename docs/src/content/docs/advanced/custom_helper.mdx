@@ -244,6 +244,25 @@ A slot works as in a script, so [Swap an overlay with a slot](../guides/scripts.
 
 For a helper that needs an `env.img` but no package in it, write `#ENV_REQUIRED:` with nothing after it.
 
+### Set a variable in the environment
+
+Some tools also read packages from the home directory. Python is one: a package in `~/.local` can hide the one in the `env.img`, and the notebook then works for one person and fails for another. `#ENV_VAR:` sets a variable for the user's `env.img`, one per line. This one makes Python skip the packages in the home directory:
+
+```bash
+#ENV_VAR: PYTHONNOUSERSITE value=1 desc='Skip Python packages in the home directory'
+```
+
+A start adds the variable to `env.img.env`, the file with the [variables of the environment](../guides/environments.md#set-environment-variables), when it is not there yet. So it is also set when the user opens the `env.img` outside the helper:
+
+```bash title="env.img.env"
+PYTHONNOUSERSITE=1  ## Skip Python packages in the home directory
+```
+
+- `desc=` is the note after `##`.
+- A value that the user chose stays, and so does an `unset PYTHONNOUSERSITE` line.
+- For a folder where a tool installs packages, use one in `/cnt_pkg` named after the language, such as `/cnt_pkg/R`.
+- `#ENV_VAR:` alone does not make the helper need an `env.img`. Add `#ENV_REQUIRED:` or `#ENV_PACKAGE:` for that.
+
 ## Settings the user can change
 
 ### Resources

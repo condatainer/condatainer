@@ -69,6 +69,10 @@ Root selection has already run, so ordering never decides which overlay becomes 
   - `HOME`, `TMPDIR` and proxy variables are kept.
   - A build also loses the pip options that name a host path or another target. A wheel from a local folder would be recorded with a link that no other machine has.
   - `PIP_INDEX_URL` and `PIP_EXTRA_INDEX_URL` are kept. A site without internet needs its own index.
+- `PYTHONNOUSERSITE=1` is set whenever an environment is mounted.
+  - A package in `~/.local` hides the one of the environment, and pip skips installing what it finds there. Neither is noticed until someone else runs the code.
+  - It is set at launch and not written to a `.env`, so it also covers an overlay made earlier and a Python installed later.
+  - A `.env` that sets or unsets it wins. Other languages have no default: a wrong place is noticed at once there, or is rare.
 - A launch sets what a condatainer inside reads as its own variables, not only as inherited ones (`KeptHostEnv`). `--cleanenv` and `--containall` clear the inherited ones only.
   - Without the job's variables, a condatainer inside does not know that it is in a job, which scheduler runs it, or its size.
   - Without `TMPDIR` and the scheduler's own, programs write to `/tmp`. Where that is a tmpfs, it uses the job's memory.

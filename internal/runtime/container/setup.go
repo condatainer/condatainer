@@ -186,6 +186,18 @@ func Setup(cfg SetupConfig) (*SetupResult, error) {
 	}, nil
 }
 
+// noUserSite makes Python and pip skip the packages in the home directory.
+const noUserSite = "PYTHONNOUSERSITE"
+
+// unsetsVariable reports whether the .env of a writable overlay has an unset line for name. It is false when img is "".
+func unsetsVariable(img, name string) bool {
+	if img == "" {
+		return false
+	}
+	sidecar, _, _ := readEnvSidecar(img)
+	return slices.Contains(sidecar.Unset, name)
+}
+
 // buildEnvironment constructs the complete environment variable list from the
 // overlays, lowest layer first.
 func buildEnvironment(overlays []string, lastImg string, envMounted bool, cfg SetupConfig) ([]string, map[string]string, []Diagnostic) {
@@ -201,6 +213,10 @@ func buildEnvironment(overlays []string, lastImg string, envMounted bool, cfg Se
 	var envList []string
 	if !cfg.Isolated {
 		envList = KeptHostEnv(os.Environ(), cfg.ApptainerFlags)
+	}
+	// A default before the overlays' variables, so a .env can set another value or unset it
+	if envMounted && !unsetsVariable(lastImg, noUserSite) {
+		envList = append(envList, noUserSite+"=1")
 	}
 	for _, key := range envKeys {
 		envList = append(envList, fmt.Sprintf("%s=%s", key, configs[key]))

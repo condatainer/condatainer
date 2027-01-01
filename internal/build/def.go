@@ -167,6 +167,15 @@ func (b *BuildObject) buildDef(ctx context.Context) error {
 		return stepFailed("the definition build", err)
 	}
 
+	// The build goes on without it: what cannot be read is then left out, and Cleanup warns.
+	if err := ownSandbox(ctx, bin, b.ws.Sandbox); err != nil {
+		if ctx.Err() != nil {
+			b.Cleanup(true) //nolint:errcheck
+			return ErrBuildCancelled
+		}
+		log.Debug("could not take over the entries of another user", "err", err)
+	}
+
 	if added != "" {
 		if err := removeAdded(b.ws.Sandbox, record); err != nil {
 			b.Cleanup(true) //nolint:errcheck

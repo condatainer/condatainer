@@ -371,15 +371,23 @@ func parseRequest(key string) (module.Dep, error) {
 	return module.ParseDep(key)
 }
 
+// walkProject calls fn for everything below root, which can be a link to the folder. A link below it is not followed.
+func walkProject(root string, fn fs.WalkDirFunc) error {
+	top := root + string(filepath.Separator) // WalkDir enters a linked root only with the separator
+	return filepath.WalkDir(top, func(path string, entry fs.DirEntry, err error) error {
+		if path == top {
+			return err
+		}
+		return fn(path, entry, err)
+	})
+}
+
 // walkScripts calls visit for every script, symlink for every symlink it skips, and unread for every file it cannot read, of the project: a regular file, not a symlink, that the members rules keep and whose first line is an interpreter line `run` accepts.
 //   - A directory symlink is never followed, and a symlinked script is not read: either can point outside the checkout, and a lock describes the checkout.
 func walkScripts(root string, m *members, visit func(path, rel string) error, symlink func(path, rel string), unread func(rel string, err error)) error {
-	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+	return walkProject(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
-		}
-		if path == root {
-			return nil
 		}
 		rel, relErr := filepath.Rel(root, path)
 		if relErr != nil {

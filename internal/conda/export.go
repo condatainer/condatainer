@@ -109,6 +109,14 @@ func ForMicromamba(raw []byte) (list []byte, ok bool) {
 	return []byte(sb.String()), true
 }
 
+// ForExport returns the list that a person gets: Conda's own explicit list when every package is from Conda, and CondaTainer's list when pip has some.
+func ForExport(raw []byte) []byte {
+	if list, ok := ForMicromamba(raw); ok && len(PipRequirements(raw)) == 0 {
+		return list
+	}
+	return raw
+}
+
 // PipRequirements returns what pip installs for an explicit spec, one requirement for each pip package it lists.
 func PipRequirements(raw []byte) []string {
 	spec, _ := scanExplicit(raw)

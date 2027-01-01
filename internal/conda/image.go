@@ -14,17 +14,6 @@ type CondaInfo struct {
 	Specs    []string
 }
 
-// CondarcChannels reads the channels list (in priority order) from the .condarc at envPrefix inside the image.
-//   - This is what conda reads as context.channels and orders `env export` by; micromamba ignores it and sorts alphabetically.
-//   - Returns nil if the file is absent or lists no channels.
-func CondarcChannels(overlayPath, envPrefix string) []string {
-	data := image.ReadFile(overlayPath, strings.TrimSuffix(envPrefix, "/")+"/.condarc")
-	if data == nil {
-		return nil
-	}
-	return parseCondarcChannels(string(data))
-}
-
 // parseCondarcChannels extracts the block-list under a top-level `channels:` key
 // from .condarc YAML, preserving order and stopping at the next top-level key.
 func parseCondarcChannels(content string) []string {

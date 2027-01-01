@@ -209,7 +209,7 @@ func TestNeededFileSourceBuildsOnlyASqf(t *testing.T) {
 		{"other.sif", "Apptainer"},
 		{"other.sqsh", "other.sqf"},
 		{"alone.sqf", "no source file"},
-		{"list.sqf", "list.txt has no @EXPLICIT"},
+		{"list.sqf", "list.txt is not an explicit list"},
 	} {
 		source, reason := neededFileSource(filepath.Join(dir, tc.overlay))
 		if source != "" || !strings.Contains(reason, tc.want) {

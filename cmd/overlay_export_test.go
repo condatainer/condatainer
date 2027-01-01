@@ -2,8 +2,13 @@ package cmd
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/condatainer/condatainer/internal/artifact"
+	"github.com/condatainer/condatainer/internal/artifact/meta"
+	"github.com/condatainer/condatainer/internal/conda"
 )
 
 // A prefix with or without the format's extension writes one file, and one with no file name is refused.
@@ -48,55 +53,72 @@ func TestWriteExportReplacesTheFile(t *testing.T) {
 	}
 }
 
-func TestBoundMicromamba(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("CNT_LIBEXEC", dir)
-	if got, err := boundMicromamba(); err == nil {
-		t.Errorf("boundMicromamba() = %q without micromamba, want an error", got)
+// builtOverlay packs an overlay whose manifest says how it was built, with the two lists when it was built with Conda.
+func builtOverlay(t *testing.T, buildType meta.BuildType) string {
+	t.Helper()
+	for _, bin := range []string{"mksquashfs", "unsquashfs"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			t.Skip(bin + " not available")
+		}
 	}
+	root := t.TempDir()
+	dir := filepath.Join(root, meta.DirName)
+	manifest := meta.Manifest{
+		SchemaVersion: meta.SchemaVersion, Name: "tool/1.0", Type: artifact.TypeApp,
+		BuildType: buildType, Platform: meta.NativePlatform(),
+	}
+	if buildType == meta.BuildTypeConda {
+		manifest.Source.Files = []string{conda.ExplicitFileName, conda.EnvironmentFileName}
+		if err := meta.StageBytes(dir, conda.ExplicitFileName, []byte("@CONDATAINER-EXPLICIT\nrecorded#abc\n")); err != nil {
+			t.Fatal(err)
+		}
+		if err := meta.StageBytes(dir, conda.EnvironmentFileName, []byte("recorded: yml\n")); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		manifest.Source.Files = []string{meta.RecipeFileName}
+	}
+	if err := meta.StageManifest(dir, manifest); err != nil {
+		t.Fatal(err)
+	}
+	// A recipe can make a Conda environment too.
+	record := filepath.Join(root, "cnt/tool/1.0/conda-meta/python-3.12-0.json")
+	if err := os.MkdirAll(filepath.Dir(record), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(record, []byte(`{"name":"python","version":"3.12","channel":"conda-forge","subdir":"linux-64","url":"u"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sqf := filepath.Join(t.TempDir(), "tool--1.0.sqf")
+	if out, err := exec.Command("mksquashfs", root, sqf, "-no-progress", "-noappend", "-quiet", "-no-xattrs").CombinedOutput(); err != nil {
+		t.Fatalf("mksquashfs: %v\n%s", err, out)
+	}
+	return sqf
+}
 
-	if err := os.Mkdir(filepath.Join(dir, "bin"), 0o700); err != nil {
+func TestExportOfAModule(t *testing.T) {
+	src, err := findExportSource(builtOverlay(t, meta.BuildTypeConda))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "bin", "micromamba"), nil, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	const want = "/.condatainer/libexec/bin/micromamba"
-	if got, err := boundMicromamba(); err != nil || got != want {
-		t.Errorf("boundMicromamba() = (%q, %v), want %q", got, err, want)
+	for _, tc := range []struct {
+		format exportFormat
+		want   string
+	}{
+		{exportFormat{}, "recorded: yml\n"},
+		{exportFormat{explicit: true}, "@EXPLICIT\nrecorded#abc\n"},
+		{exportFormat{explicit: true, noChecksums: true}, "@EXPLICIT\nrecorded\n"},
+		{exportFormat{channelSubdir: true}, "channels:\n  - conda-forge\ndependencies:\n  - conda-forge/linux-64::python=3.12\n"},
+	} {
+		if got, err := src.write(t.Context(), tc.format); err != nil || string(got) != tc.want {
+			t.Errorf("%+v: list = %q (%v), want %q", tc.format, got, err, tc.want)
+		}
 	}
 }
 
-func TestReorderChannelBlock(t *testing.T) {
-	priority := []string{"conda-forge", "bioconda"}
-
-	t.Run("reorders to priority order", func(t *testing.T) {
-		in := "name: base\nchannels:\n  - bioconda\n  - conda-forge\ndependencies:\n  - fastp=1.3.6\n"
-		want := "name: base\nchannels:\n  - conda-forge\n  - bioconda\ndependencies:\n  - fastp=1.3.6\n"
-		if got := string(reorderChannelBlock([]byte(in), priority)); got != want {
-			t.Errorf("got:\n%s\nwant:\n%s", got, want)
-		}
-	})
-
-	t.Run("channel not in condarc is prepended (matches conda insert(0))", func(t *testing.T) {
-		in := "channels:\n  - bioconda\n  - pytorch\n  - conda-forge\ndependencies:\n"
-		want := "channels:\n  - pytorch\n  - conda-forge\n  - bioconda\ndependencies:\n"
-		if got := string(reorderChannelBlock([]byte(in), priority)); got != want {
-			t.Errorf("got:\n%s\nwant:\n%s", got, want)
-		}
-	})
-
-	t.Run("no channels block is unchanged", func(t *testing.T) {
-		in := "@EXPLICIT\nhttps://conda.anaconda.org/conda-forge/linux-64/x.conda\n"
-		if got := string(reorderChannelBlock([]byte(in), priority)); got != in {
-			t.Errorf("expected unchanged, got:\n%s", got)
-		}
-	})
-
-	t.Run("single channel is unchanged", func(t *testing.T) {
-		in := "channels:\n  - conda-forge\ndependencies:\n"
-		if got := string(reorderChannelBlock([]byte(in), priority)); got != in {
-			t.Errorf("expected unchanged, got:\n%s", got)
-		}
-	})
+func TestExportRefusesAnOverlayNotBuiltWithConda(t *testing.T) {
+	_, err := findExportSource(builtOverlay(t, meta.BuildTypeScript))
+	if err == nil || err.Error() != "tool/1.0 was not built with Conda, so it has no package list to export" {
+		t.Errorf("error = %v", err)
+	}
 }

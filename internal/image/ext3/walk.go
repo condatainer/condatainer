@@ -58,6 +58,11 @@ func (e Entry) Dir() string {
 //   - A start that is not in the image yields no entries. An image that cannot be read is ErrUnreadable, and one with a damaged directory is ErrDamaged.
 //   - Reading never writes, which is what lets enumeration run against an image whose write bit has not been cleared.
 func Walk(ctx context.Context, imgPath, dir string) ([]Entry, error) {
+	return walk(ctx, imgPath, dir, func(Entry) bool { return true })
+}
+
+// walk is Walk that lists only the directories that enter accepts.
+func walk(ctx context.Context, imgPath, dir string, enter func(Entry) bool) ([]Entry, error) {
 	debugfsPath, err := toolpath.Resolve("debugfs")
 	if err != nil {
 		return nil, err
@@ -81,7 +86,7 @@ func Walk(ctx context.Context, imgPath, dir string) ([]Entry, error) {
 		var next []listing
 		for _, e := range entries {
 			out = append(out, e)
-			if e.IsDir() {
+			if e.IsDir() && enter(e) {
 				next = append(next, listing{inode: e.Inode, path: e.Path})
 			}
 		}

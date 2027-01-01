@@ -142,6 +142,19 @@ func TestForMicromamba(t *testing.T) {
 	}
 }
 
+// Conda can read an exported list that has all the packages. One that would lose its pip packages keeps the other marker.
+func TestForExport(t *testing.T) {
+	link := forge + "a-1-0.conda#" + sumA
+	for text, want := range map[string]string{
+		lines("@CONDATAINER-EXPLICIT", link):                    lines("@EXPLICIT", link),
+		lines("@CONDATAINER-EXPLICIT", link, "pip cowsay==6.1"): lines("@CONDATAINER-EXPLICIT", link, "pip cowsay==6.1"),
+	} {
+		if got := string(ForExport([]byte(text))); got != want {
+			t.Errorf("list = %q, want %q", got, want)
+		}
+	}
+}
+
 func TestListsPip(t *testing.T) {
 	for text, want := range map[string]bool{
 		"dependencies:\n  - python\n  - pip:\n    - cowsay==6.1\n":             true,

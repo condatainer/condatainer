@@ -55,6 +55,16 @@
 - `container.PairedPackages` and `PairedInfo` make that decision and call the right function here. Callers use those.
 - `ReadCondaInfoMerged` treats the two histories as one log, since the `.img`'s is the continuation of the snapshot's.
 
+## Reading an environment without a container
+
+- `overlay export` and the record of a build read the same files with the same code, so they cannot disagree.
+- An image is read without a mount: `debugfs` for an `.img`, `unsquashfs` for a `.sqf`.
+- Only the environment's own Python counts. A folder of an older Python can still hold packages that nothing loads.
+- An `.img` is put on top of its snapshot file by file, with its deletions. Both forms of a deletion count, since the host's overlay driver chooses one.
+- A module gives the lists of its build as they are. Only the build knew the exact file of a pip package.
+  - An `.img` or a frozen environment has just `<name>==<version>` for a package from an index.
+- An overlay from a recipe is refused, also with a Conda environment inside. The list would be only a part of it.
+
 ## The two exports
 
 - A Conda app embeds `explicit.txt` and `environment.yml`, read from the environment that was installed, not from a second solve.

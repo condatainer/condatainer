@@ -67,6 +67,8 @@ Root selection has already run, so ordering never decides which overlay becomes 
   - They would point at files absent from the container.
   - Only the inherited environment is cleaned. Variables set by shell startup files inside the container stay.
   - `HOME`, `TMPDIR` and proxy variables are kept.
+  - A variable that only moves a package folder out of the home directory, such as `R_LIBS_USER` or `GOPATH`, is removed only for a build or with an environment mounted.
+    - With an environment, packages belong in it. Without one, removing the variable sends them back to a home directory that is often small.
   - A build also loses the pip options that name a host path or another target. A wheel from a local folder would be recorded with a link that no other machine has.
   - `PIP_INDEX_URL` and `PIP_EXTRA_INDEX_URL` are kept. A site without internet needs its own index.
 - `PYTHONNOUSERSITE=1` is set whenever an environment is mounted.

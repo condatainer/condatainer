@@ -1,6 +1,7 @@
 package container
 
 import (
+	"os"
 	"slices"
 	"strings"
 
@@ -17,10 +18,10 @@ var hostEnvUnset = []string{
 	"GIT_SSL_CAINFO", "PIP_CERT", "NODE_EXTRA_CA_CERTS", "AWS_CA_BUNDLE",
 
 	// R
-	"R_HOME", "R_LIBS", "R_LIBS_USER", "R_LIBS_SITE",
+	"R_HOME", "R_LIBS", "R_LIBS_SITE",
 
 	// Python
-	"PYTHONPATH", "PYTHONHOME", "PYTHONUSERBASE",
+	"PYTHONPATH", "PYTHONHOME",
 
 	// Perl
 	"PERL5LIB", "PERL_LOCAL_LIB_ROOT", "PERL_MB_OPT", "PERL_MM_OPT",
@@ -28,17 +29,11 @@ var hostEnvUnset = []string{
 	// Java
 	"JAVA_HOME",
 
-	// Julia
-	"JULIA_DEPOT_PATH",
-
 	// Ruby
 	"GEM_HOME", "GEM_PATH",
 
 	// Node
 	"NODE_PATH", "NPM_CONFIG_PREFIX",
-
-	// Rust
-	"CARGO_HOME", "RUSTUP_HOME",
 
 	// Go
 	"GOROOT",
@@ -53,6 +48,29 @@ var hostEnvUnset = []string{
 
 	// Dynamic loader
 	"LD_PRELOAD",
+}
+
+// homeFolderEnv names host variables that only move a package folder out of the home directory.
+var homeFolderEnv = []string{
+	"R_LIBS_USER", "PYTHONUSERBASE", "JULIA_DEPOT_PATH",
+	"GOPATH", "GOBIN",
+	"CARGO_HOME", "CARGO_INSTALL_ROOT", "RUSTUP_HOME",
+}
+
+// homeFolderEnvUnset returns those of homeFolderEnv removed before a launch.
+//   - All are, for an isolated launch or with an environment mounted, where packages belong in the environment.
+//   - Otherwise only one that names a folder of an environment is, which a container around this one passes on.
+func homeFolderEnvUnset(envMounted, isolated bool) []string {
+	if envMounted || isolated {
+		return homeFolderEnv
+	}
+	var unset []string
+	for _, name := range homeFolderEnv {
+		if strings.HasPrefix(os.Getenv(name), "/cnt_") {
+			unset = append(unset, name)
+		}
+	}
+	return unset
 }
 
 // isolatedEnvUnset names more host variables, removed before an isolated launch only.

@@ -161,7 +161,7 @@ func Setup(cfg SetupConfig) (*SetupResult, error) {
 
 	// Detect GPU flags
 	apptainerFlags := append([]string{}, DetectGPUFlags(cfg.GpuRequested)...)
-	unsetEnv := slices.Concat(hostEnvUnset, noEvalEnv)
+	unsetEnv := slices.Concat(hostEnvUnset, homeFolderEnvUnset(envMounted, cfg.Isolated), noEvalEnv)
 	if cfg.Isolated {
 		apptainerFlags = append(apptainerFlags, "--contain", "--workdir", cfg.Workdir)
 		unsetEnv = slices.Concat(unsetEnv, isolatedEnvUnset, CredentialEnv(os.Environ()))

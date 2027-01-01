@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/condatainer/condatainer/internal/artifact/meta"
 	"github.com/condatainer/condatainer/internal/config"
 	"github.com/condatainer/condatainer/internal/helper/helperscript"
 	"github.com/condatainer/condatainer/internal/logging"
@@ -43,6 +44,8 @@ type RunPlan struct {
 	ContainerCmd string
 	// Prepare is what the job installs before the helper.
 	Prepare Preparation
+	// EnvVars are the #ENV_VAR: lines the job adds to the .env of the environment overlay.
+	EnvVars []meta.EnvVar
 	// Steps are what the job runs before the helper.
 	Steps []JobStep
 	// URLMode is how the run's link reaches the app, fixed at submit.
@@ -394,11 +397,17 @@ func PlanRun(ctx context.Context, opts RunOptions) (*RunPlan, error) {
 		return plan, err
 	}
 
+	if utils.IsImg(opts.EnvImg) {
+		if plan.EnvVars, err = container.UnsetEnvVars(opts.EnvImg, h.EnvVars); err != nil {
+			return plan, err
+		}
+	}
+
 	exe, err := os.Executable()
 	if err != nil {
 		return plan, fmt.Errorf("could not locate condatainer binary: %w", err)
 	}
-	plan.Steps = append(prep.steps(exe, opts.NoProject), envSteps(exe, opts, h.Packages)...)
+	plan.Steps = append(prep.steps(exe, opts.NoProject), envSteps(exe, opts, h.Packages, plan.EnvVars)...)
 
 	plan.Options = opts
 	plan.UserOverlays = userOverlays

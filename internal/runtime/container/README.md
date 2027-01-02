@@ -18,6 +18,12 @@ Checks run before anything is locked or mounted. Each describes a container that
 - The case it catches is two builds of one name, such as a project's restored copy and a flat install.
 - An `os` image and an image with no readable metadata record no prefix, so they are exempt.
 
+## Mixed Linux systems
+
+- Two `os` overlays of different systems mount with a warning. Each replaces the system libraries of the one below it, so programs of the lower one can fail to start.
+  - It is no refusal, because some mixes work: a newer system on top of an older one often does.
+- Red Hat and its rebuilds count as one system per major version, since they keep their libraries compatible within one.
+
 ## Unclean images
 
 - A writable `.img` whose superblock is not marked clean mounts with a warning that names `overlay check`.

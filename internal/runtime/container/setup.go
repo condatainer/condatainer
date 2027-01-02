@@ -141,7 +141,7 @@ func Setup(cfg SetupConfig) (*SetupResult, error) {
 
 	// Build environment variables
 	envList, envNotes, diagnostics := buildEnvironment(layers, lastImg, envMounted, cfg)
-	diagnostics = append(append(snapshotDiagnostics, imageDiagnostics...), diagnostics...)
+	diagnostics = slices.Concat(snapshotDiagnostics, imageDiagnostics, mixedSystems(layers), diagnostics)
 
 	// Build bind paths
 	var bindPaths []string

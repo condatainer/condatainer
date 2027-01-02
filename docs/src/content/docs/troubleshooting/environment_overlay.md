@@ -16,6 +16,7 @@ Find the message you see, and go to its section. The examples use `env.img`, an 
 | `write-protected` | [Write-protected](#write-protected) |
 | `not writable by you` | [Write-protected](#write-protected) |
 | `cannot mount env.img for writing` | [Cannot mount for writing](#cannot-mount-for-writing) |
+| `cannot remove earlier installation` | [An R package cannot be updated](#an-r-package-cannot-be-updated) |
 
 ## In use
 
@@ -158,3 +159,18 @@ condatainer config remove host_apptainer
 ```
 
 If it is not installed yet, run `condatainer update --libexec` first.
+
+## An R package cannot be updated
+
+```text
+ERROR: cannot remove earlier installation, is it in use?
+```
+
+R shows this when a package is in the frozen `env.sqf`, and you update it for the second time since that freeze. The version you had still works.
+
+Leave the container, and [freeze](../guides/environments.md#freeze) the environment again. Then create a new `env.img`, and update the package:
+
+```bash
+condatainer overlay freeze env.img
+condatainer overlay create
+```

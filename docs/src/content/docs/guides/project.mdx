@@ -159,7 +159,7 @@ install.packages("pak")
 pak::pak(c("DESeq2", "ggplot2"))
 ```
 
-To install prebuilt packages instead of compiling them, see the tip in [R packages](environments.md#r-packages).
+The packages go into `env.img`. To install prebuilt packages instead of compiling them, see [R from an overlay](languages.md#r-from-an-overlay).
 
 A writable `env.img` changes with every package you install, so it cannot be locked. When the analysis is settled, stop RStudio and freeze `env.img` into the read-only `env.sqf`:
 

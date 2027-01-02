@@ -202,6 +202,26 @@
                 <button class="btn btn-primary btn-sm" id="ov-create-btn" disabled onclick="planOverlayCreate()">Plan</button>
               </div>
             </div>
+            <div class="ov-vars" id="ov-vars" style="display:none">
+              <div class="ov-vars-head">
+                <span class="field-label">Variables <span class="field-note">(<span id="ov-vars-name"></span>)</span></span>
+                <button class="btn btn-flat btn-icon" id="ov-vars-btn" title="Edit the variables" aria-label="Edit the variables" onclick="openOverlayVars()"><svg class="icon" aria-hidden="true"><use href="#i-edit"></use></svg></button>
+              </div>
+              <div class="ov-vars-list" id="ov-vars-list"></div>
+            </div>
+            <div class="ov-create" id="ov-vars-form">
+              <div class="f-divider">Variables in <span id="ov-vars-file"></span></div>
+              <div class="field">
+                <label class="field-label" for="ov-vars-text">One NAME=value on each line <span class="field-note">(read when a helper starts)</span></label>
+                <textarea class="field-input mono" id="ov-vars-text" rows="7" spellcheck="false" autocapitalize="off" autocorrect="off" placeholder="NAME=value   ## note"></textarea>
+              </div>
+              <div class="ov-vars-error" id="ov-vars-error" role="alert"></div>
+              <div class="ov-vars-helper" id="ov-vars-helper" style="display:none"></div>
+              <div class="ov-vars-actions">
+                <button class="btn btn-primary btn-sm" id="ov-vars-save" onclick="saveOverlayVars()">Save</button>
+                <button class="btn btn-sm" id="ov-vars-cancel" onclick="closeOverlayVars()">Cancel</button>
+              </div>
+            </div>
           </div>
           <div class="field">
             <label class="field-label">Module overlays <span class="field-note">(.sqf)</span></label>

@@ -23,7 +23,6 @@ import (
 	"github.com/condatainer/condatainer/internal/image/ext3"
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/logging/weblog"
-	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/project"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/runtime/mount"
@@ -250,14 +249,14 @@ func (s *srv) handleEnvCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := struct {
 		helper.EnvStatus
-		Variables []string `json:"variables,omitempty"`
+		Variables []string    `json:"variables,omitempty"`
+		Env       *envPreview `json:"env,omitempty"` // the .env, for a writable overlay
 	}{EnvStatus: st}
-	if script, err := config.FindHelperScript(q.Get("helper")); err == nil && utils.IsImg(path) {
-		h, _ := helperscript.Read(script)
-		vars, _ := container.UnsetEnvVars(path, h.EnvVars)
-		for _, v := range vars {
-			resp.Variables = append(resp.Variables, notation.FormatAssignment(v.Key, v.Value, ""))
-		}
+	if utils.IsImg(path) {
+		vars, _ := container.UnsetEnvVars(path, helperEnvVars(q.Get("helper")))
+		resp.Variables = assignments(vars)
+		env := readEnvPreview(path)
+		resp.Env = &env
 	}
 	writeJSON(w, resp)
 }
@@ -594,6 +593,11 @@ type envChangeReq struct {
 	Create   bool   `json:"create"`
 	Size     string `json:"size"`     // to create with, or to resize to; "" keeps the size
 	Packages string `json:"packages"` // space-separated
+	// Vars is the .env of a new overlay, which the start itself writes: its text, and the text that the file holds so far.
+	Vars *struct {
+		Was  string `json:"was"`
+		Text string `json:"text"`
+	} `json:"vars"`
 }
 
 func (r envChangeReq) change() (*helper.EnvChange, error) {
@@ -702,6 +706,20 @@ func (s *srv) handleHelperStart(w http.ResponseWriter, r *http.Request, name str
 		}
 	}
 
+	// The variables of a new overlay are written before the plan reads them. A start that is refused takes them back.
+	refused := func() {}
+	if req.EnvChange != nil && req.EnvChange.Vars != nil {
+		img := envPath(req.Overlay, req.CWD)
+		if !req.EnvChange.Create || !utils.IsImg(img) {
+			http.Error(w, "vars needs a new overlay (.img)", http.StatusBadRequest)
+			return
+		}
+		if refused, err = putEnvFile(img, req.EnvChange.Vars.Was, req.EnvChange.Vars.Text); err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+	}
+
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	flusher, _ := w.(http.Flusher)
 	flush := func() {
@@ -719,6 +737,7 @@ func (s *srv) handleHelperStart(w http.ResponseWriter, r *http.Request, name str
 
 	plan, err := helper.PlanRun(planCtx, opts)
 	if err != nil {
+		refused()
 		flush()
 		fmt.Fprintf(w, "ERROR: %s\n", planErrMsg(name, err))
 		flush()
@@ -728,6 +747,7 @@ func (s *srv) handleHelperStart(w http.ResponseWriter, r *http.Request, name str
 	// What the site prints at the submit goes to the browser too.
 	id, err := helper.ExecutePlan(logging.WithWriter(s.ctx, flushW), plan)
 	if err != nil {
+		refused()
 		fmt.Fprintf(w, "ERROR: %v\n", err)
 		flush()
 		return

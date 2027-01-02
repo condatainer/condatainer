@@ -672,6 +672,7 @@ function resetStartForm(helper) {
   });
   _markRequiredParams();
 
+  closeOverlayVars();
   gid('ov-create-form').classList.remove('visible');
   gid('ov-name').value = '';
   gid('ov-size').value = '';
@@ -889,6 +890,7 @@ function selectHelper(name, overrides) {
   renderStartPlan();
 
   // Reset create form
+  closeOverlayVars();
   gid('ov-create-form').classList.remove('visible');
   gid('ov-name').value = '';
   gid('ov-create-btn').disabled = true;
@@ -970,6 +972,7 @@ gid('cfg-overlay').addEventListener('input', function () {
   const required = !!selectedHelper?.env_required;
   this.placeholder = (required ? 'required' : 'optional') + ': path to env.img';
   this.classList.toggle('combo-invalid', required && !hasOverlay);
+  _renderVars();
   _applyStartDisabled();
 });
 
@@ -1242,6 +1245,8 @@ function _collectParams() {
 let _ovTokenKeys = [];
 let _ovExists    = false; // true when cfg-overlay points to an existing .img
 let _ovWritable  = false; // true when that .img is writable
+let _ovChecked   = '';    // the path these answer for
+let _ovEnv       = null;  // what its .env says: {vars, unset, problems, writable}
 let _ovSnapshot  = '';    // paired env-typed .sqf (autoloaded, or found with no .img yet)
 
 /* ── Overlay state check (New vs Edit button) ── */
@@ -1259,13 +1264,13 @@ function _envQuery(path) {
 async function _checkOverlayState(path) {
   const btn = gid('ov-new-btn');
   if (!path) {
-    _ovExists = false; _ovWritable = false; _ovSnapshot = '';
+    _ovExists = false; _ovWritable = false; _ovSnapshot = ''; _ovChecked = ''; _ovEnv = null;
     _setEnvVars('', []);
     btn.textContent = 'New';
     btn.onclick = toggleOverlayCreate;
     gid('ov-edit-form').classList.remove('visible');
     // Don't unfreeze if the create form is still open (user opened it intentionally).
-    if (!gid('ov-create-form').classList.contains('visible')) {
+    if (!_varsEdit && !_varsBusy && !gid('ov-create-form').classList.contains('visible')) {
       _setFormOpen(false);
     }
     return;
@@ -1276,6 +1281,8 @@ async function _checkOverlayState(path) {
     if (!r.ok) return;
     const st = await r.json();
     if (path !== gid('cfg-overlay').value.trim() || name !== (selectedHelper?.name || '')) return;
+    _ovChecked  = path;
+    _ovEnv      = st.env || null;
     _ovExists   = !!st.exists;
     _ovWritable = !!st.writable;
     _ovSnapshot = st.snapshot || '';
@@ -1331,10 +1338,119 @@ function _envVarsOwner() {
   return (selectedHelper?.name || '') + ' ' + gid('cfg-overlay').value.trim();
 }
 
+// The helper's variables that Start adds, with the planned text of the .env taken into account.
+function _startVars() { return _envPlan?.vars ? _envPlan.vars.helper : _envVars; }
+
 function _setEnvVars(owner, vars) {
   _envVarsFor = owner;
   _envVars = vars;
+  _renderHelperVars();
   renderStartPlan();
+}
+
+/* ── Variables editor ────────────────────── */
+// The .env open in the editor: its overlay's full path, the text it was read with, and whether its overlay is only planned.
+// Null with the form closed. The text of a planned overlay goes into the plan, and Start writes it.
+let _varsEdit = null;
+let _varsBusy = false; // the file is being read or saved
+
+// The preview shows for a writable overlay that is there or planned, and gives its place to the open editor.
+// The pencil shows when the file can be saved, and works while no form is open.
+function _renderVars() {
+  const path = gid('cfg-overlay').value.trim();
+  const checked = _ovEnv && _ovChecked === path;
+  const shown = checked && (_ovExists || _envPlan?.create) && !gid('ov-vars-form').classList.contains('visible');
+  gid('ov-vars').style.display = shown ? '' : 'none';
+  const btn = gid('ov-vars-btn');
+  btn.disabled = !shown || _startBusy || _opRunning || _formOpen || _varsBusy;
+  if (!shown) return;
+  btn.style.display = _ovEnv.writable ? '' : 'none';
+  gid('ov-vars-name').textContent = path.split('/').pop() + '.env';
+  const env = _envPlan?.vars?.env || _ovEnv;
+  const row = (text, note) => '<div class="ov-vars-row"><code>' + escHtml(text) + '</code>' +
+    (note ? '<span>' + escHtml(note) + '</span>' : '') + '</div>';
+  const rows = [
+    ...env.vars.map(v => row(v.set, v.note)),
+    ...(env.unset || []).map(n => row('unset ' + n)),
+    ..._startVars().map(v => row(v, 'added at Start')),
+  ];
+  if (env.problems) rows.push('<div class="ov-vars-error">' + escHtml(env.problems) + '</div>');
+  gid('ov-vars-list').innerHTML = rows.join('') || 'No variables set';
+}
+
+// The helper's variables that Start adds, listed under the text.
+function _renderHelperVars() {
+  const box = gid('ov-vars-helper');
+  const vars = _startVars();
+  box.style.display = vars.length ? '' : 'none';
+  if (!vars.length) return;
+  box.innerHTML = '<div>Start adds for ' + escHtml(selectedHelper?.name || 'this helper') + ':</div>' +
+    '<pre>' + escHtml(vars.join('\n')) + '</pre>' +
+    '<div>To leave one out, write: <code>unset ' + escHtml(vars[0].split('=')[0]) + '</code></div>';
+}
+
+async function openOverlayVars() {
+  if (gid('ov-vars-btn').disabled) return;
+  _varsBusy = true;
+  _setFormOpen(true);
+  try {
+    const r = await fetch('api/env/file?' + _envQuery(gid('cfg-overlay').value.trim()));
+    if (!r.ok) throw new Error(await refusal(r));
+    const d = await r.json();
+    const planned = _envPlan?.create ? _envPlan : null;
+    const changed = planned?.vars && planned.vars.was !== d.text;
+    _varsEdit = { path: d.file.slice(0, -'.env'.length), was: d.text, planned };
+    gid('ov-vars-file').textContent = d.file.split('/').pop();
+    gid('ov-vars-text').value = planned?.vars ? planned.vars.text : d.text;
+    gid('ov-vars-save').textContent = planned ? 'Plan' : 'Save';
+    gid('ov-vars-text').readOnly = !d.writable;
+    gid('ov-vars-save').disabled = !d.writable;
+    gid('ov-vars-error').textContent = d.writable ? (changed ? 'The file changed after you planned this text, which replaces it.' : '') : 'This file cannot be saved: its folder is missing or read-only, or the file is.';
+    gid('ov-vars-form').classList.add('visible');
+    _varsBusy = false;
+    _applyStartLock();
+    gid('ov-vars-text').focus();
+  } catch (e) {
+    _varsBusy = false;
+    _setFormOpen(false);
+    showProgressError('Reading the variables', errText(e));
+  }
+}
+
+function closeOverlayVars() {
+  if (_varsBusy || !_varsEdit) return;
+  _varsEdit = null;
+  gid('ov-vars-form').classList.remove('visible');
+  _setFormOpen(false);
+}
+
+// A refused save leaves the form open, with what is wrong under the text.
+async function saveOverlayVars() {
+  if (_varsBusy || !_varsEdit) return;
+  _varsBusy = true;
+  gid('ov-vars-save').disabled = true;
+  gid('ov-vars-error').textContent = '';
+  let problem = '';
+  try {
+    const { path, was, planned } = _varsEdit;
+    const text = gid('ov-vars-text').value;
+    const r = await fetch('api/env/file', {
+      method: planned ? 'POST' : 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path, was, text, helper: selectedHelper?.name || '' }),
+    });
+    if (!r.ok) problem = await refusal(r);
+    else if (planned) {
+      const d = await r.json();
+      planned.vars = text === was ? undefined : { was, text, sets: d.sets, helper: d.variables, env: d.env };
+    }
+  } catch (e) {
+    problem = errText(e);
+  }
+  _varsBusy = false;
+  gid('ov-vars-save').disabled = false;
+  gid('ov-vars-error').textContent = problem;
+  if (!problem) closeOverlayVars();
 }
 
 /* ── Planned environment change ──────────── */
@@ -1342,6 +1458,7 @@ function _setEnvVars(owner, vars) {
 // path in the field and to the helper, and is dropped when either changes.
 //   - size is as typed, "" being the default of a new overlay or no resize.
 //   - A create keeps extra and versions, so New opens the form as it was left.
+//   - vars is the text that Start writes as the .env of a new overlay: {was, text}, with what it says and sets, and what the helper still adds.
 let _envPlan = null;
 
 function _setEnvPlan(plan) {
@@ -1389,8 +1506,11 @@ function renderStartPlan() {
   }
   if (_ovExists || p?.create) {
     const file = gid('cfg-overlay').value.trim().split('/').pop() + '.env';
-    _envVars.forEach(v => lines.push('Set ' + v + ' in ' + file));
+    const sets = [...(p?.vars?.sets || []), ..._startVars()];
+    sets.forEach(v => lines.push('Set ' + v + ' in ' + file));
+    if (p?.vars && !p.vars.sets.length) lines.push('Write ' + file);
   }
+  _renderVars();
   // Each word is a span, so a line wraps between words and never inside a package such as r-base=4.4.
   gid('start-plan-list').innerHTML = lines.map(l =>
     '<li>' + l.split(/\s+/).map(w => '<span>' + escHtml(w) + '</span>').join(' ') + '</li>').join('');
@@ -1778,7 +1898,8 @@ function _applyStartLock() {
   if (wrap) wrap.classList.toggle('locked', busy);
 
   const overlayBtn = gid('ov-new-btn');
-  if (overlayBtn) overlayBtn.disabled = _startBusy || _opRunning;
+  if (overlayBtn) overlayBtn.disabled = _startBusy || _opRunning || _varsBusy || !!_varsEdit;
+  _renderVars();
   const cwdBrowseBtn = gid('cfg-cwd-browse-btn');
   if (cwdBrowseBtn) cwdBrowseBtn.disabled = busy;
   const overlayBrowseBtn = gid('cfg-overlay-browse-btn');
@@ -1816,7 +1937,8 @@ function planOverlayCreate() {
   const packages = [..._ovSpecs(), extra].join(' ').trim();
   gid('ov-create-form').classList.remove('visible');
   _setFormOpen(false);
-  _setEnvPlan({ path, create: true, size: gid('ov-size').value.trim(), packages, extra, versions });
+  const vars = _envPlan?.create && _envPlan.path === path ? _envPlan.vars : undefined;
+  _setEnvPlan({ path, create: true, size: gid('ov-size').value.trim(), packages, extra, versions, vars });
 }
 
 /* ── Start helper job ────────────────────── */
@@ -1852,7 +1974,10 @@ async function startHelper() {
     cwd:     gid('cfg-cwd').value || '',
     overlay: gid('cfg-overlay').value || '',
     install_optional: [..._installOptional],
-    env_change: _envPlan ? { create: _envPlan.create, size: _envPlan.size, packages: _envPlan.packages } : undefined,
+    env_change: _envPlan ? {
+      create: _envPlan.create, size: _envPlan.size, packages: _envPlan.packages,
+      vars: _envPlan.vars && { was: _envPlan.vars.was, text: _envPlan.vars.text },
+    } : undefined,
     overlays: [...selectedModules.map(m => m.path), ...selectedExternalOverlays],
     params:  _collectParams(),
     slots:   _collectSlots(),

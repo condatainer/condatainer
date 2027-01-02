@@ -13,6 +13,7 @@
 #SLOT: database choices=demo-data/2026,demo-data/2025 sort=down desc='No default, so one must be picked'
 
 #ENV_REQUIRED:
+#ENV_VAR: DEMO_DATA_DIR value=/cnt_env/share/demo desc='Where the demo keeps its data'
 
 #PARAM: workspace desc='Workspace name, which must be given'
 #PARAM: password  export=PASSWORD optional=true desc='Password (empty for none)'

@@ -60,3 +60,19 @@ func TestASettingKeepsTheSpacesOfItsValue(t *testing.T) {
 		t.Errorf("the value lost its spaces: %q", env)
 	}
 }
+
+// A host's own package folders stay unless an environment is mounted or the launch is isolated. A folder of an outer environment never stays.
+func TestHomeFolderEnvUnset(t *testing.T) {
+	for _, name := range homeFolderEnv {
+		t.Setenv(name, "/scratch/me")
+	}
+	t.Setenv("GOPATH", "/cnt_pkg/go")
+	if got := homeFolderEnvUnset(false, false); !slices.Equal(got, []string{"GOPATH"}) {
+		t.Errorf("with no environment = %q, want only GOPATH", got)
+	}
+	for _, c := range [][2]bool{{true, false}, {false, true}} {
+		if got := homeFolderEnvUnset(c[0], c[1]); !slices.Equal(got, homeFolderEnv) {
+			t.Errorf("mounted, isolated %v = %q, want all", c, got)
+		}
+	}
+}

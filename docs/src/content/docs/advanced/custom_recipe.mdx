@@ -193,13 +193,12 @@ condatainer create myproj/salmon/gencode46-k21
 
 ## OS recipe
 
-An OS overlay holds a Linux system, such as Ubuntu, with the tools and libraries that you add. Write one for packages that you install with `apt` or `dnf`, such as compilers and `-dev` libraries.
+An OS overlay holds a Linux system, such as Ubuntu, with the software that you add. Write one for software that `apt` or `dnf` has and Conda does not.
 
-Its recipe is an Apptainer [**definition file**](https://apptainer.org/docs/user/latest/definition_files.html), which ends in `.def`. It starts from an existing image, and lists the commands to run in it:
+Its recipe is an Apptainer [**definition file**](https://apptainer.org/docs/user/latest/definition_files.html), which ends in `.def`. It starts from an existing image, and lists the commands to run in it. This one installs LaTeX, which writes PDF files for papers and for R Markdown reports:
 
-```bash title="r-tools.def"
-#DESC: Ubuntu 24.04 with compilers for R packages
-#ENV: LC_ALL value=C.UTF-8
+```bash title="latex.def"
+#DESC: LaTeX on Ubuntu 24.04, for papers and PDF reports
 
 Bootstrap: docker
 From: ubuntu:24.04
@@ -209,27 +208,26 @@ From: ubuntu:24.04
     echo 'APT::Sandbox::User "root";' > /etc/apt/apt.conf.d/99-no-sandbox
 
     apt-get update
-    apt-get install -y build-essential gfortran libssl-dev
+    apt-get install -y texlive-latex-extra texlive-fonts-recommended lmodern
 
     apt-get clean
     rm -rf /var/lib/apt/lists/* /etc/apt/apt.conf.d/99-no-sandbox
 ```
 
-Build it, then open a shell in it:
+Build it, then use it:
 
 ```bash
-condatainer create -f r-tools.def
-condatainer exec -o ./r-tools.sqf bash
+condatainer create -f latex.def
+condatainer exec -o ./latex.sqf pdflatex paper.tex
 ```
 
-A script uses it with `#DEP: ./r-tools.sqf`.
+A script uses it with `#DEP: ./latex.sqf`.
 
 ### Parts of a definition file
 
 | Part | What it does |
 |---|---|
 | `#DESC:` | A one-line summary. Lines like this at the top are CondaTainer's own [headers](#headers). |
-| `#ENV:` | A variable that the overlay sets each time it is loaded. See [Set variables](#set-variables). |
 | `Bootstrap: docker` | Takes the starting image from a Docker registry, such as Docker Hub. Apptainer has [other sources](https://apptainer.org/docs/user/latest/appendix.html#buildmodules). CondaTainer takes them too, except `library` and `shub`. |
 | `From:` | The image and its tag, such as `ubuntu:24.04` or `rockylinux:9`. |
 | [`%post`](https://apptainer.org/docs/user/latest/definition_files.html#post) | The commands that install the software. They run once, as root, when you build. |
@@ -279,11 +277,7 @@ From: ubuntu:24.04
 
 ### Set variables
 
-Use `#ENV:` for a variable with a fixed value, and an [activate script](#activate-script) for the rest, such as a folder to add to `PATH`:
-
-```bash
-#ENV: LC_ALL value=C.UTF-8
-```
+An OS overlay is often loaded with others, and its variables reach all of them. So set one only when the software does not work without it. A program outside the usual folders, for example, needs its folder in `PATH`. Add it with an [activate script](#activate-script):
 
 ```bash
 %post
@@ -294,12 +288,12 @@ Use `#ENV:` for a variable with a fixed value, and an [activate script](#activat
 
 ### Choose the starting image
 
-- **Use the same Linux as your other OS overlays**, such as Ubuntu 24.04. Mixing versions can cause errors.
+- **Use the same Linux as your other OS overlays**, such as `ubuntu:24.04` for overlays named `ubuntu24/...`. With two versions mixed, programs can fail to start. An overlay that you never load with another OS overlay can start from any Linux.
 - **It needs `/bin/bash`**, which Ubuntu, Debian and Rocky Linux images have.
 - **It may lack common tools.** The `ubuntu:24.04` image has no `curl` or `git`. Install what you need, or load your overlay on top of the default one, which has them:
 
   ```bash
-  condatainer exec -o ubuntu24/base -o ./r-tools.sqf bash
+  condatainer exec -o ubuntu24/base -o ./latex.sqf bash
   ```
 
 - **It may already have what you want.** Many projects publish their own images, and a recipe can start from one and add little or nothing.

@@ -40,6 +40,7 @@
 						<label class="hsd-field"><span class="hsd-label">GPU <span class="hsd-note">(optional)</span></span><input class="hsd-input" data-gpu autocomplete="off" /></label>
 					</div>
 					<div class="hsd-divider">Environment</div>
+					<label class="hsd-field"><span class="hsd-label">Working directory</span><input class="hsd-input" data-cwd autocomplete="off" /></label>
 					<div class="hsd-field">
 						<label class="hsd-label" for="hsd-env">Environment overlay <span class="hsd-note">(.img)</span></label>
 						<div class="hsd-row">
@@ -57,9 +58,34 @@
 						<label class="hsd-field"><span class="hsd-label">Extra packages</span><input class="hsd-input" data-ov-pkgs placeholder="additional packages" autocomplete="off" /></label>
 						<div><button type="button" class="hsd-btn hsd-primary" data-ov-create>Plan</button></div>
 					</div>
-					<div class="hsd-field" data-deps-field>
+					<div class="hsd-create" data-edit hidden>
+						<div class="hsd-divider">Edit environment overlay</div>
+						<label class="hsd-field"><span class="hsd-label">New size <span class="hsd-note" data-edit-current></span></span><input class="hsd-input" data-edit-size placeholder="e.g. 30G" autocomplete="off" /></label>
+						<div class="hsd-field" data-edit-installed-field><span class="hsd-label">Installed packages</span><span class="hsd-installed" data-edit-installed></span></div>
+						<label class="hsd-field"><span class="hsd-label">Add packages</span><input class="hsd-input" data-edit-pkgs placeholder="space-separated package names" autocomplete="off" /></label>
+						<div><button type="button" class="hsd-btn hsd-primary" data-edit-plan>Plan</button></div>
+					</div>
+					<div data-vars hidden>
+						<div class="hsd-vars-head">
+							<span class="hsd-label">Variables <span class="hsd-note">(<span class="hsd-vars-file" data-vars-file></span>)</span></span>
+							<button type="button" class="hsd-btn hsd-flat" data-vars-edit title="Edit the variables" aria-label="Edit the variables"><svg viewBox="0 -960 960 960" aria-hidden="true"><path d="M200-200h57l391-391-57-57-391 391v57Zm-80 80v-170l528-527q12-11 26.5-17t30.5-6q16 0 31 6t26 18l55 56q12 11 17.5 26t5.5 30q0 16-5.5 30.5T817-647L290-120H120Zm640-584-56-56 56 56Zm-141 85-28-29 57 57-29-28Z"/></svg></button>
+						</div>
+						<div class="hsd-vars-list" data-vars-list></div>
+					</div>
+					<div class="hsd-create" data-vars-form hidden>
+						<div class="hsd-divider"><span>Variables in <span class="hsd-vars-file" data-vars-form-file></span></span></div>
+						<label class="hsd-field"><span class="hsd-label">One NAME=value on each line <span class="hsd-note">(read when a helper starts)</span></span><textarea class="hsd-input hsd-vars-text" rows="5" spellcheck="false" data-vars-text placeholder="NAME=value   ## note"></textarea></label>
+						<div class="hsd-vars-error" role="alert" data-vars-error></div>
+						<div class="hsd-vars-helper" data-vars-helper></div>
+						<div class="hsd-vars-actions">
+							<button type="button" class="hsd-btn hsd-primary" data-vars-save>Save</button>
+							<button type="button" class="hsd-btn" data-vars-cancel>Cancel</button>
+						</div>
+					</div>
+					<div class="hsd-field">
 						<span class="hsd-label">Module overlays <span class="hsd-note">(.sqf)</span></span>
 						<div class="hsd-deps" data-deps></div>
+						<div><button type="button" class="hsd-btn" data-add-module>+ Add module overlay</button></div>
 					</div>
 					<div class="hsd-create" data-plan hidden>
 						<div class="hsd-divider">Start will first</div>
@@ -118,6 +144,25 @@
 			<div class="hsd-hm-body" data-hm-body></div>
 			<div class="hsd-modal-foot">
 				<button type="button" class="hsd-btn" data-hm-close>Close</button>
+			</div>
+		</div>
+	</div>
+
+	<div class="hsd-pill" role="alert" data-refused hidden>
+		<div class="hsd-pill-head">
+			<span class="hsd-pill-title" data-refused-title></span>
+			<span class="hsd-pill-status">Failed</span>
+			<button type="button" class="hsd-btn hsd-flat" data-refused-close title="Close" aria-label="Close">×</button>
+		</div>
+		<div class="hsd-pill-log" data-refused-log></div>
+	</div>
+
+	<div class="hsd-backdrop" data-picker hidden>
+		<div class="hsd-modal" role="dialog" aria-label="Add module overlay">
+			<div class="hsd-modal-head">Add module overlay</div>
+			<div data-picker-body></div>
+			<div class="hsd-modal-foot">
+				<button type="button" class="hsd-btn" data-picker-close>Close</button>
 			</div>
 		</div>
 	</div>
@@ -181,7 +226,7 @@
 		display: flex;
 		font-family: var(--sans);
 		font-size: 14px;
-		height: 25rem;
+		height: 32rem;
 		line-height: 1.4;
 		margin-block: 1rem;
 		overflow: hidden;
@@ -272,6 +317,12 @@
 	.hsd-main [hidden] {
 		display: none;
 	}
+	/* The helper list and the form scroll on their own, and the page header stays. */
+	.hsd-main > [data-panel='start']:not([hidden]) {
+		display: flex;
+		flex-direction: column;
+		height: 100%;
+	}
 	.hsd-header {
 		align-items: center;
 		display: flex;
@@ -309,7 +360,9 @@
 	}
 	.hsd-layout {
 		display: flex;
+		flex: 1;
 		gap: 16px;
+		min-height: 0;
 	}
 	.hsd-list {
 		background: var(--surface);
@@ -319,8 +372,7 @@
 		display: flex;
 		flex: 0 0 8.5rem;
 		flex-direction: column;
-		align-self: flex-start;
-		overflow: hidden;
+		overflow-y: auto;
 	}
 	.hsd-item {
 		background: none;
@@ -330,12 +382,10 @@
 		color: inherit;
 		cursor: pointer;
 		display: block;
+		flex-shrink: 0;
 		font: inherit;
 		padding: 9px 10px 9px 11px;
 		text-align: left;
-	}
-	.hsd-item:last-child {
-		border-bottom: 0;
 	}
 	.hsd-item:hover {
 		background: var(--hover);
@@ -364,7 +414,73 @@
 		flex-direction: column;
 		gap: 10px;
 		min-width: 0;
+		overflow-y: auto;
 		padding: 16px;
+	}
+	.hsd-config > * {
+		flex-shrink: 0;
+	}
+	.hsd-installed,
+	.hsd-vars-file {
+		font-family: var(--mono);
+		font-size: 12px;
+	}
+	.hsd-installed {
+		color: var(--muted);
+	}
+	.hsd-vars-head {
+		align-items: center;
+		display: flex;
+		justify-content: space-between;
+	}
+	.hsd-vars-list,
+	.hsd-vars-helper,
+	.hsd-vars-error {
+		color: var(--muted);
+		font-size: 12px;
+		line-height: 1.7;
+		overflow-wrap: anywhere;
+	}
+	.hsd-vars-list {
+		background: var(--surface2);
+		border: 1px solid var(--border);
+		border-radius: var(--radius);
+		max-height: 8.5rem;
+		overflow-y: auto;
+		padding: 6px 10px;
+	}
+	.hsd-vars-row {
+		column-gap: 16px;
+		display: flex;
+		flex-wrap: wrap;
+	}
+	.hsd .hsd-vars-code {
+		color: var(--text);
+		flex: 1 1 auto;
+		font-family: var(--mono);
+		min-width: 0;
+	}
+	.hsd-vars-error {
+		color: var(--danger-text);
+		white-space: pre-wrap;
+	}
+	.hsd-vars-error:empty,
+	.hsd-vars-helper:empty {
+		display: none;
+	}
+	.hsd-vars-text {
+		line-height: 1.6;
+		overflow: auto;
+		resize: vertical;
+		white-space: pre;
+	}
+	.hsd-vars-actions {
+		display: flex;
+		gap: 8px;
+	}
+	.hsd .hsd-btn[data-vars-cancel] {
+		background: var(--surface);
+		border-color: var(--border);
 	}
 	.hsd-divider {
 		align-items: center;
@@ -534,6 +650,42 @@
 		position: absolute;
 		z-index: 2;
 	}
+	/* A start that is refused */
+	.hsd-pill {
+		background: var(--surface);
+		border: 1px solid color-mix(in srgb, var(--border) 75%, var(--text));
+		border-radius: var(--radius);
+		bottom: 12px;
+		box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+		left: 12px;
+		max-width: calc(100% - 24px);
+		overflow: hidden;
+		position: absolute;
+		width: 24rem;
+		z-index: 1;
+	}
+	.hsd-pill-head {
+		align-items: center;
+		display: flex;
+		gap: 8px;
+		padding: 8px 10px;
+	}
+	.hsd-pill-title {
+		flex: 1;
+		font-weight: 600;
+	}
+	.hsd-pill-status,
+	.hsd-pill-log {
+		color: var(--danger-text);
+	}
+	.hsd-pill-log {
+		background: var(--surface2);
+		font-family: var(--mono);
+		font-size: 12px;
+		overflow-wrap: anywhere;
+		padding: 8px 10px;
+	}
+	.hsd-pill[hidden],
 	.hsd-backdrop[hidden] {
 		display: none;
 	}
@@ -580,6 +732,9 @@
 
 	/* A typed path is monospace at the small size; its placeholder is not. */
 	#hsd-env,
+	.hsd [data-cwd],
+	.hsd [data-vars-text],
+	.hsd [data-edit-pkgs],
 	[data-ov-path],
 	[data-ov-pkgs] {
 		font-family: var(--mono);
@@ -892,18 +1047,22 @@
 		.hsd-nav-item[aria-selected='true'] {
 			border-bottom-color: var(--accent);
 		}
+		.hsd-main > [data-panel='start']:not([hidden]) {
+			display: block;
+		}
 		.hsd-layout {
 			flex-direction: column;
 		}
-		.hsd-list {
+		.hsd-list,
+		.hsd-config {
 			flex: none;
-			align-self: stretch;
 		}
 	}
 </style>
 
 <script>
 	type Entry = {
+		id?: string;
 		name: string;
 		status: string;
 		node: string;
@@ -965,6 +1124,30 @@
 		return `${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}`;
 	}
 
+	type Variable = { name: string; set: string; note: string };
+
+	// readVars reads the text of an env.img.env: its variables, the names left unset, and what is wrong with a line.
+	function readVars(text: string) {
+		const sets: Variable[] = [];
+		const unset: string[] = [];
+		const problems: string[] = [];
+		text.split('\n').forEach((raw, i) => {
+			const line = raw.trim();
+			if (!line || line.startsWith('#')) return;
+			const off = line.match(/^unset\s+(\w+)$/);
+			if (off) {
+				unset.push(off[1]);
+				return;
+			}
+			const [, set, note = ''] = line.match(/^(.*?)(?:\s+##\s*(.*))?$/)!;
+			const name = set.split('=')[0].trim();
+			if (!set.includes('=')) problems.push(`Line ${i + 1}: there is no =`);
+			else if (name === 'PATH') problems.push(`Line ${i + 1}: PATH cannot be set here. Put programs in /cnt_env/bin`);
+			else sets.push({ name, set, note });
+		});
+		return { sets, unset, problems };
+	}
+
 	for (const root of document.querySelectorAll<HTMLElement>('[data-helper-demo]')) {
 		const q = <T extends HTMLElement>(selector: string) => root.querySelector<T>(selector)!;
 		const tabs = [...root.querySelectorAll<HTMLButtonElement>('[data-tab]')];
@@ -978,8 +1161,9 @@
 		// envRequired: the helper cannot start without an environment overlay.
 		// deps: the overlays the helper mounts. missing: not installed on this demo's cluster.
 		type Dep = { name: string; optional?: boolean; missing?: boolean };
-		const OFFERED: { name: string; description: string; envRequired?: boolean; deps: Dep[] }[] = [
-			{ name: 'code-server', description: 'Open-source VS Code', deps: [{ name: 'code-server' }] },
+		// variable: what the helper adds to env.img.env.
+		const OFFERED: { name: string; description: string; envRequired?: boolean; variable?: string; deps: Dep[] }[] = [
+			{ name: 'code-server', description: 'Open-source VS Code', variable: 'DEMO_DATA_DIR=/cnt_env/share/demo', deps: [{ name: 'code-server' }] },
 			{
 				name: 'xfce4',
 				description: 'XFCE4 desktop in your browser',
@@ -1006,14 +1190,26 @@
 		const installed: string[] = ['code-server', 'xfce4'];
 		// The missing optional overlays picked to install.
 		const picked = new Set<string>();
+		// The module overlays to choose from, and those added.
+		const MODULES = ['demo-tool/1.0', 'demo-tool/2.0', 'demo-data/2026'];
+		const added: string[] = [];
+		const HOME = '/home/you/project';
+		const cwd = q<HTMLInputElement>('[data-cwd]');
+		cwd.value = HOME;
+		// The environment overlays that exist, by full path, and the text of each .env.
+		type Overlay = { size: string; pkgs: string; vars: string };
+		const overlays = new Map<string, Overlay>([
+			['/home/you/analysis/env.img', { size: '10G', pkgs: 'demo-package', vars: 'DEMO_MODE=fast   ## How the demo runs\n' }],
+		]);
+		const fullPath = (path: string, folder = cwd.value) => (path.startsWith('/') ? path : `${folder.trim().replace(/\/$/, '')}/${path}`);
 		let helper = '';
 		let next = 1;
 
 		const seed = (name: string, node: string, cwd: string, ended: string, cpus: string, mem: string, hours: number): Entry => ({
-			name, status: 'done', node, cwd, ended, cpus, mem, hours, gpu: '', overlay: 'env.img', timers: [],
+			name, status: 'done', node, cwd, ended, cpus, mem, hours, gpu: '', overlay: cwd === HOME ? '' : 'env.img', timers: [],
 		});
 		const history: Entry[] = [
-			seed('code-server', 'cn102', '/home/you/project', '2 hours ago', '4', '16', 12),
+			seed('code-server', 'cn102', HOME, '2 hours ago', '4', '16', 12),
 			seed('rstudio-server', 'cn101', '/home/you/analysis', 'yesterday', '8', '32', 24),
 		];
 
@@ -1046,23 +1242,71 @@
 		const defaultsButton = q<HTMLButtonElement>('[data-defaults]');
 
 		const create = q('[data-create]');
+		const edit = q('[data-edit]');
+		const varsForm = q('[data-vars-form]');
+		const newButton = q<HTMLButtonElement>('[data-new]');
+		const clearButton = q<HTMLButtonElement>('[data-clear]');
+		const closeForms = () => (create.hidden = edit.hidden = varsForm.hidden = true);
 		const startLabel = q('[data-start-label]');
 	// The overlay field says whether the helper needs one, and Start waits for it.
 	function refreshEnv() {
 		const required = !!OFFERED.find((o) => o.name === helper)?.envRequired;
 		const missing = required && env.value.trim() === '';
+		const formOpen = !create.hidden || !edit.hidden || !varsForm.hidden;
 		env.placeholder = `${required ? 'required' : 'optional'}: path to env.img`;
 		env.classList.toggle('hsd-invalid', missing);
 		startLabel.textContent = helper ? `Start ${helper}` : 'Start';
-		startButton.disabled = !helper || missing;
-		startButton.title = missing ? 'Choose an environment overlay to start.' : '';
+		startButton.disabled = !helper || missing || formOpen;
+		startButton.title = formOpen ? 'Close the overlay form to start.' : missing ? 'Choose an environment overlay to start.' : '';
+		newButton.textContent = existing() ? 'Edit' : 'New';
+		newButton.disabled = !varsForm.hidden;
+		clearButton.disabled = formOpen || !env.value;
+		cwd.disabled = env.disabled = formOpen;
+		renderVars();
 	}
 	// The planned overlay belongs to the path in the field.
-	let envLine = '';
+	// vars is the text that Start writes as its .env.
+	let plan: { create: boolean; size: string; pkgs: string; vars?: string } | null = null;
 	const dropPlan = () => {
-		envLine = '';
+		plan = null;
 		renderPlan();
 	};
+	const existing = () => (env.value.trim() ? overlays.get(fullPath(env.value.trim())) : undefined);
+	const envFile = () => `${env.value.trim().split('/').pop()}.env`;
+	const envText = () => plan?.vars ?? existing()?.vars ?? '';
+
+	// The helper's variable, unless the .env sets it or leaves it unset.
+	function helperVars() {
+		const variable = OFFERED.find((o) => o.name === helper)?.variable;
+		const { sets, unset } = readVars(envText());
+		const name = variable?.split('=')[0] ?? '';
+		return !variable || unset.includes(name) || sets.some((v) => v.name === name) ? [] : [variable];
+	}
+
+	// The variables show for an overlay that exists or is planned, and give their place to the open editor.
+	function renderVars() {
+		q('[data-vars]').hidden = !(existing() || plan?.create) || !varsForm.hidden;
+		q('[data-vars-file]').textContent = envFile();
+		q<HTMLButtonElement>('[data-vars-edit]').disabled = !create.hidden || !edit.hidden;
+		const row = (text: string, note = '') => {
+			const node = el('div', 'hsd-vars-row');
+			node.append(el('span', 'hsd-vars-code', text), el('span', '', note));
+			return node;
+		};
+		const { sets, unset } = readVars(envText());
+		const rows = [
+			...sets.map((v) => row(v.set, v.note)),
+			...unset.map((name) => row(`unset ${name}`)),
+			...helperVars().map((v) => row(v, 'added at Start')),
+		];
+		q('[data-vars-list]').replaceChildren(...(rows.length ? rows : ['No variables set']));
+	}
+	// Each folder has its own env.img, or none.
+	cwd.addEventListener('change', () => {
+		env.value = overlays.has(fullPath('env.img')) ? 'env.img' : '';
+		dropPlan();
+		refreshEnv();
+	});
 	env.addEventListener('input', () => {
 		dropPlan();
 		refreshEnv();
@@ -1071,16 +1315,24 @@
 	function renderPlan() {
 		const deps = OFFERED.find((o) => o.name === helper)?.deps ?? [];
 		const lines = deps.filter((d) => d.missing && (!d.optional || picked.has(d.name))).map((d) => `Install ${d.name}`);
-		if (envLine) lines.push(envLine);
+		const name = env.value.trim().split('/').pop();
+		if (plan?.create) lines.push(`Create ${name}, ${plan.size || '10G'}` + (plan.pkgs ? `, with ${plan.pkgs}` : ''));
+		else {
+			if (plan?.size) lines.push(`Resize ${name} to ${plan.size}`);
+			if (plan?.pkgs) lines.push(`Add to ${name}: ${plan.pkgs}`);
+		}
+		if (plan?.create || existing()) {
+			const sets = plan?.vars === undefined ? [] : readVars(plan.vars).sets.map((v) => v.set);
+			lines.push(...[...sets, ...helperVars()].map((v) => `Set ${v} in ${envFile()}`));
+		}
 		q('[data-plan-list]').replaceChildren(...lines.map((line) => el('li', '', line)));
-		q('[data-plan-discard]').hidden = !envLine;
+		q('[data-plan-discard]').hidden = !plan;
 		q('[data-plan]').hidden = lines.length === 0;
 	}
 
 	// A missing optional overlay has a button that picks it, and takes the pick back.
 	function renderDeps() {
 		const deps = OFFERED.find((o) => o.name === helper)?.deps ?? [];
-		q('[data-deps-field]').hidden = deps.length === 0;
 		q('[data-deps]').replaceChildren(
 			...deps.map((dep) => {
 				const planned = picked.has(dep.name);
@@ -1104,6 +1356,19 @@
 					});
 					chip.append(button);
 				}
+				return chip;
+			}),
+			...added.map((name) => {
+				const chip = el('div', 'hsd-chip');
+				const remove = el('button', 'hsd-btn hsd-ghost hsd-chip-btn', '×') as HTMLButtonElement;
+				remove.type = 'button';
+				remove.title = 'Remove';
+				remove.setAttribute('aria-label', `Remove: ${name}`);
+				remove.addEventListener('click', () => {
+					added.splice(added.indexOf(name), 1);
+					renderDeps();
+				});
+				chip.append(el('span', 'hsd-chip-name', name), remove);
 				return chip;
 			}),
 		);
@@ -1139,8 +1404,10 @@
 				item.append(el('span', 'hsd-item-name', name), el('span', 'hsd-item-desc', OFFERED.find((o) => o.name === name)!.description));
 				item.addEventListener('click', () => {
 					for (const f of FIELDS) field(f).value = '';
-					envLine = '';
+					plan = null;
+					closeForms();
 					picked.clear();
+					added.splice(0);
 					select(name);
 				});
 				list.append(item);
@@ -1247,29 +1514,137 @@
 		renderList();
 
 		q('[data-plan-discard]').addEventListener('click', () => {
+			if (plan?.create) env.value = '';
 			dropPlan();
-			env.value = '';
 			refreshEnv();
 		});
-		q('[data-clear]').addEventListener('click', () => {
-			dropPlan();
+		clearButton.addEventListener('click', () => {
 			env.value = '';
+			dropPlan();
 			refreshEnv();
 		});
 		const ovPath = q<HTMLInputElement>('[data-ov-path]');
-		q('[data-new]').addEventListener('click', () => {
-			create.hidden = !create.hidden;
-			if (!create.hidden && !ovPath.value.trim()) ovPath.value = 'env.img';
+		const ovSize = q<HTMLInputElement>('[data-ov-size]');
+		const ovPkgs = q<HTMLInputElement>('[data-ov-pkgs]');
+		const editSize = q<HTMLInputElement>('[data-edit-size]');
+		const editPkgs = q<HTMLInputElement>('[data-edit-pkgs]');
+		newButton.addEventListener('click', () => {
+			const overlay = existing();
+			if (overlay) {
+				edit.hidden = !edit.hidden;
+				q('[data-edit-current]').textContent = `(current: ${overlay.size})`;
+				q('[data-edit-installed-field]').hidden = !overlay.pkgs;
+				q('[data-edit-installed]').textContent = overlay.pkgs;
+				editSize.value = plan?.size ?? '';
+				editPkgs.value = plan?.pkgs ?? '';
+			} else {
+				create.hidden = !create.hidden;
+				if (!create.hidden) ovPath.value = env.value.trim() || 'env.img';
+			}
+			refreshEnv();
 		});
 		q('[data-ov-create]').addEventListener('click', () => {
-			env.value = ovPath.value.trim() || 'env.img';
-			create.hidden = true;
-			const size = q<HTMLInputElement>('[data-ov-size]').value.trim() || '10G';
-			const pkgs = q<HTMLInputElement>('[data-ov-pkgs]').value.trim();
-			envLine = `Create ${env.value}, ${size}` + (pkgs ? `, with ${pkgs}` : '');
+			const path = ovPath.value.trim() || 'env.img';
+			const vars = plan?.create && env.value === path ? plan.vars : undefined;
+			env.value = path;
+			closeForms();
+			// An overlay that is there already is edited, not created.
+			plan = existing() ? null : { create: true, size: ovSize.value.trim(), pkgs: ovPkgs.value.trim(), vars };
 			renderPlan();
 			refreshEnv();
 		});
+		q('[data-edit-plan]').addEventListener('click', () => {
+			const size = editSize.value.trim();
+			const pkgs = editPkgs.value.trim();
+			closeForms();
+			plan = size || pkgs ? { create: false, size, pkgs } : null;
+			renderPlan();
+			refreshEnv();
+		});
+
+		const varsText = q<HTMLTextAreaElement>('[data-vars-text]');
+		const varsError = q('[data-vars-error]');
+		q('[data-vars-edit]').addEventListener('click', () => {
+			varsForm.hidden = false;
+			varsText.value = envText();
+			varsError.textContent = '';
+			q('[data-vars-form-file]').textContent = envFile();
+			q('[data-vars-save]').textContent = plan?.create ? 'Plan' : 'Save';
+			const [variable] = helperVars();
+			q('[data-vars-helper]').replaceChildren(
+				...(variable
+					? [
+							el('div', '', `Start adds for ${helper}:`),
+							el('div', 'hsd-vars-code', variable),
+							'To leave it out, write: ',
+							el('span', 'hsd-vars-code', `unset ${variable.split('=')[0]}`),
+						]
+					: []),
+			);
+			refreshEnv();
+			varsText.focus();
+		});
+		q('[data-vars-cancel]').addEventListener('click', () => {
+			closeForms();
+			refreshEnv();
+		});
+		// A planned overlay keeps the text until Start. One that exists takes it at once.
+		q('[data-vars-save]').addEventListener('click', () => {
+			const { problems } = readVars(varsText.value);
+			varsError.textContent = problems.join('\n');
+			if (problems.length) return;
+			if (plan?.create) plan.vars = varsText.value.trim() ? varsText.value : undefined;
+			else existing()!.vars = varsText.value;
+			closeForms();
+			renderPlan();
+			refreshEnv();
+		});
+
+		// The window that adds module overlays.
+		const picker = q('[data-picker]');
+		function renderPicker() {
+			q('[data-picker-body]').replaceChildren(
+				...MODULES.map((name) => {
+					const row = el('div', 'hsd-hm-row');
+					row.append(el('span', 'hsd-hm-name', name));
+					if (added.includes(name)) {
+						const mark = el('span', 'hsd-badge', 'added');
+						mark.dataset.state = 'added';
+						row.append(mark);
+						return row;
+					}
+					const add = el('button', 'hsd-btn hsd-primary', 'Add') as HTMLButtonElement;
+					add.type = 'button';
+					add.addEventListener('click', () => {
+						added.push(name);
+						renderPicker();
+						renderDeps();
+					});
+					row.append(add);
+					return row;
+				}),
+			);
+		}
+		q('[data-add-module]').addEventListener('click', () => {
+			renderPicker();
+			picker.hidden = false;
+		});
+		q('[data-picker-close]').addEventListener('click', () => (picker.hidden = true));
+
+		// What the job does to the overlay before the app starts.
+		function applyPlan() {
+			const path = env.value.trim();
+			if (!path) return;
+			const overlay = existing() ?? (plan?.create ? { size: '10G', pkgs: '', vars: '' } : undefined);
+			if (!overlay) return;
+			const text = envText();
+			const lines = helperVars();
+			overlay.vars = [text.trimEnd(), ...lines].filter(Boolean).join('\n');
+			if (overlay.vars) overlay.vars += '\n';
+			if (plan?.size) overlay.size = plan.size;
+			if (plan?.pkgs) overlay.pkgs = `${overlay.pkgs} ${plan.pkgs}`.trim();
+			overlays.set(fullPath(path), overlay);
+		}
 
 		function refreshJobs() {
 			const n = jobs.children.length;
@@ -1305,12 +1680,15 @@
 				rerun.disabled = active || !present;
 				remove.disabled = active;
 				rerun.addEventListener('click', () => {
+					plan = null;
+					closeForms();
+					cwd.value = entry.cwd;
+					env.value = entry.overlay;
 					select(entry.name);
 					field('cpus').value = entry.cpus;
 					field('mem').value = entry.mem;
 					field('time').value = String(entry.hours);
 					field('gpu').value = entry.gpu;
-					env.value = entry.overlay;
 					show('start');
 				});
 				onSecondClick(remove, ICON_QUESTION, () => {
@@ -1343,7 +1721,7 @@
 		function launch(name: string, cpus: string, mem: string, hours: number, gpu: string, overlay: string) {
 			const id = `${name}-${stamp()}-${next++}`;
 			const url = `http://localhost:41237/h/${id}/`;
-				const entry: Entry = { name, status: 'pending', node: '—', cwd: '/home/you/project', ended: '—', cpus, mem, hours, gpu, overlay, timers: [] };
+				const entry: Entry = { id, name, status: 'pending', node: '—', cwd: cwd.value.trim() || HOME, ended: '—', cpus, mem, hours, gpu, overlay, timers: [] };
 			history.unshift(entry);
 
 			const card = el('div', 'hsd-card');
@@ -1413,11 +1791,25 @@
 			});
 		}
 
+		const refused = q('[data-refused]');
+		q('[data-refused-close]').addEventListener('click', () => (refused.hidden = true));
 		q('[data-start]').addEventListener('click', () => {
+			// One helper at a time can write to an environment overlay.
+			const path = env.value.trim();
+			const user = history.find((e) => ACTIVE.includes(e.status) && e.overlay && fullPath(e.overlay, e.cwd) === fullPath(path));
+			refused.hidden = !user;
+			if (user) {
+				q('[data-refused-title]').textContent = `Starting ${helper}`;
+				q('[data-refused-log]').textContent = `ERROR: environment overlay ${path.split('/').pop()} is in use by helper ${user.id}`;
+				return;
+			}
 			const hours = Math.max(1, parseInt(valueOf('time'), 10) || 1);
+			applyPlan();
 			launch(helper, valueOf('cpus'), valueOf('mem'), hours, valueOf('gpu'), env.value.trim());
 			picked.clear();
+			added.splice(0);
 			dropPlan();
+			refreshEnv();
 			renderDeps();
 			show('jobs');
 		});

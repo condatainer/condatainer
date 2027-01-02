@@ -41,7 +41,7 @@ What an overlay holds decides where it goes in that stack, and what it adds to t
 | **Data** | Any data, such as a genome or an index | `.sqf` |
 | **Environment** | Your own set of packages | `.img`, or `.sqf` once it is frozen |
 
-Every container starts from an **OS overlay**, which provides the basic Linux programs. You can add more of them, such as one with R on top of Ubuntu. Keep to one Linux distribution, since mixing Ubuntu 24.04 and 22.04 can cause errors.
+Every container starts from an **OS overlay**, which provides the basic Linux programs. You can add more of them, such as one with R on top of Ubuntu. Keep to one Linux distribution and version: with Ubuntu 24.04 and 22.04 mixed, programs can fail to start. See [Keep to one Linux system](languages.md#keep-to-one-linux-system).
 
 On top of the system come the parts you work with. An **app overlay** puts its `bin` folder on the container's `PATH`, so you run its commands by name. A **data overlay** sets **environment variables** that point to its files, such as `$SALMON_INDEX_DIR`. To see which ones, run `condatainer inspect <overlay>`.
 

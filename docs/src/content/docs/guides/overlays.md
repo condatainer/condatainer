@@ -300,6 +300,8 @@ condatainer create -p ./ubuntu --from docker://ubuntu:24.04
 
 The address of an image starts with a scheme such as `docker://`. It needs a destination name (`-n`) or prefix (`-p`).
 
+For a complete example, see [PyTorch](languages.md#pytorch).
+
 ### Where it goes
 
 By default, an overlay is saved to the writable shared installation directory. Otherwise, it is saved to your personal directory. You can run `condatainer list` to see where each overlay resides.

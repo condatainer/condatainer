@@ -55,6 +55,31 @@ func TestBuildEnvironmentCondaMarkers(t *testing.T) {
 	}
 }
 
+// Python skips the home directory's packages whenever an environment is mounted, unless the .env sets or unsets the variable.
+func TestBuildEnvironmentSkipsHomePythonPackages(t *testing.T) {
+	img := filepath.Join(t.TempDir(), "env.img")
+	value := func(mounted bool) string {
+		env, _, _ := buildEnvironment([]string{img}, img, mounted, SetupConfig{})
+		got := "none"
+		for _, v := range env {
+			if after, ok := strings.CutPrefix(v, "PYTHONNOUSERSITE="); ok {
+				got = after
+			}
+		}
+		return got
+	}
+	t.Setenv("PYTHONNOUSERSITE", "")
+	if got := value(false); got != "none" {
+		t.Errorf("with no environment = %q", got)
+	}
+	for text, want := range map[string]string{"": "1", "PYTHONNOUSERSITE=\n": "", "unset PYTHONNOUSERSITE\n": "none"} {
+		writeSidecar(t, img, text)
+		if got := value(true); got != want {
+			t.Errorf("with .env %q = %q, want %q", text, got, want)
+		}
+	}
+}
+
 // A bare env-typed .sqf with no paired .img (envMounted true, lastImg "")
 // still gets the conda markers, but never a writable one — there is no .img
 // to write to, regardless of cfg.WritableImg.

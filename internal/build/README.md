@@ -180,6 +180,9 @@ Builds overlay images from Conda packages, recipes or Apptainer definitions.
 - A script build derives them after the recipe has run. The payload key is computed right before `mksquashfs`, and a build that cannot key its payload does not pack. The payload key is not an input to identity or equivalence.
 - `build.created` is stamped at staging, or taken from `SOURCE_DATE_EPOCH`. It never enters a key.
 - Every `.def` build is keyed, `os` included. Its keys cover the definition and the upstream image it bootstrapped from.
+- A `.def` build of a user with a subuid range holds entries that really belong to other users, such as `_apt`. They are given to the user before packing.
+  - Packing would leave out what it cannot read, and Cleanup could not remove it.
+  - The image's own `chown` does it, in a launch with the build's user mapping. So it has to run before anything of the image is removed.
 
 ## The upstream digest
 

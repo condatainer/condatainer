@@ -206,15 +206,22 @@ func ReadEnvSidecarStrict(imgPath string) (EnvSidecar, error) {
 }
 
 func readEnvSidecar(imgPath string) (EnvSidecar, []error, error) {
-	var sidecar EnvSidecar
 	text, err := os.ReadFile(imgPath + ".env")
 	if err != nil {
 		if os.IsNotExist(err) {
-			return sidecar, nil, nil
+			return EnvSidecar{}, nil, nil
 		}
-		return sidecar, nil, err
+		return EnvSidecar{}, nil, err
 	}
+	sidecar, problems, err := parseEnvSidecar(text)
+	if err != nil {
+		return EnvSidecar{}, nil, fmt.Errorf("%s.env: %w", imgPath, err)
+	}
+	return sidecar, problems, nil
+}
 
+// parseEnvSidecar reads the text of a .env. A line that cannot be read is left out and returned in problems.
+func parseEnvSidecar(text []byte) (sidecar EnvSidecar, problems []error, err error) {
 	description, problems := sidecarDescription(text)
 	sidecar.Description = description
 	setAt, unsetAt := map[string]int{}, map[string]int{}
@@ -245,7 +252,7 @@ func readEnvSidecar(imgPath string) (EnvSidecar, []error, error) {
 		sidecar.Vars = append(sidecar.Vars, v)
 	}
 	if err := scanner.Err(); err != nil {
-		return EnvSidecar{}, nil, fmt.Errorf("%s.env: %w", imgPath, err)
+		return EnvSidecar{}, nil, err
 	}
 	return sidecar, problems, nil
 }
@@ -256,6 +263,11 @@ func UnsetEnvVars(imgPath string, vars []meta.EnvVar) ([]meta.EnvVar, error) {
 	if err != nil {
 		return nil, err
 	}
+	return undecidedVars(imgPath, sidecar, vars)
+}
+
+// undecidedVars is UnsetEnvVars with sidecar as what the .env holds.
+func undecidedVars(imgPath string, sidecar EnvSidecar, vars []meta.EnvVar) ([]meta.EnvVar, error) {
 	known := map[string]bool{}
 	for _, name := range sidecar.Unset {
 		known[name] = true

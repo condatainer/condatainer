@@ -213,8 +213,8 @@ Run on PBS Pro 19.0.0, OpenPBS 23.06.06 and HTCondor 26.0.3.
   - Where a site's note for an accepted job is printed, and which version first took `%2`.
 - To repeat a run, use the images `pbspro/pbspro` and `htcondor/mini:lts`.
   - The `pbspro/pbspro` image has glibc 2.17, too old for Apptainer. For a job that runs a
-    container, build `assets/docker/openpbs/Dockerfile`. `compose.yaml` beside it starts
-    two machines, for MPI across nodes.
+    container, build `pbs/cluster` of [scheduler_dockers](https://github.com/condatainer/scheduler_dockers). Its
+    `compose.yaml` starts several machines, for MPI across nodes.
   - Test with job history on and off (`job_history_enable`). It changes most PBS answers.
 
 ## Other schedulers

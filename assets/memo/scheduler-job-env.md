@@ -76,7 +76,7 @@ Facts:
   - `qsub` prints the job id and nothing else, such as `3.pbs`, and `6[].pbs` for an array.
   - `/opt/pbs/bin/mpiexec` is PBS's wrapper. It fails with `no non-PBS mpiexec in PBS_O_PATH` when no other MPI is installed.
   - The image's glibc is 2.17, and the Apptainer CondaTainer downloads needs 2.28, so no container starts in it.
-- To run a container in a PBS job, build `assets/docker/openpbs/Dockerfile`: OpenPBS 23.06.06 on Rocky Linux 8 (glibc 2.28). The `README.md` beside it says how to start one machine, or two for MPI.
+- To run a container in a PBS job, build `pbs/cluster` of [scheduler_dockers](https://github.com/condatainer/scheduler_dockers): OpenPBS 23.06.06 on Rocky Linux 8 (glibc 2.28). The `README.md` beside it says how to start one machine, or several for MPI.
   - OpenPBS writes no `PBS_START_MOM` line to `/etc/pbs.conf`, and without `PBS_START_MOM=1` no job runs. The image adds it.
 - Measured on both PBS Pro 19.0.0 and OpenPBS 23.06.06:
   - `qsub "-W depend=afterok:1"` as one word sets the dependency, as two words do.

@@ -55,6 +55,7 @@ export default defineConfig({
 						{ label: 'Concept', slug: 'guides/concept' },
 						{ label: 'Module Overlay', slug: 'guides/overlays' },
 						{ label: 'Environment Overlay', slug: 'guides/environments' },
+						{ label: 'Languages and Common Cases', slug: 'guides/languages' },
 						{ label: 'Scripts', slug: 'guides/scripts' },
 						{ label: 'Scheduler', slug: 'guides/scheduler' },
 						{ label: 'Helper', slug: 'guides/helper' },

@@ -246,20 +246,20 @@ For a helper that needs an `env.img` but no package in it, write `#ENV_REQUIRED:
 
 ### Set a variable in the environment
 
-Some tools also read packages from the home directory. Python is one: a package in `~/.local` can hide the one in the `env.img`, and the notebook then works for one person and fails for another. `#ENV_VAR:` sets a variable for the user's `env.img`, one per line. This one makes Python skip the packages in the home directory:
+Some tools keep their data in the home directory. scikit-learn, a Python package for machine learning, is one: the data sets that a notebook downloads are then missing when you share the environment. `#ENV_VAR:` sets a variable for the user's `env.img`, one per line. This one keeps the data sets in the environment:
 
 ```bash
-#ENV_VAR: PYTHONNOUSERSITE value=1 desc='Skip Python packages in the home directory'
+#ENV_VAR: SCIKIT_LEARN_DATA value=/cnt_env/share/scikit_learn_data desc='Data sets that scikit-learn downloads'
 ```
 
 A start adds the variable to `env.img.env`, the file with the [variables of the environment](../guides/environments.md#set-environment-variables), when it is not there yet. So it is also set when the user opens the `env.img` outside the helper:
 
 ```bash title="env.img.env"
-PYTHONNOUSERSITE=1  ## Skip Python packages in the home directory
+SCIKIT_LEARN_DATA=/cnt_env/share/scikit_learn_data  ## Data sets that scikit-learn downloads
 ```
 
 - `desc=` is the note after `##`.
-- A value that the user chose stays, and so does an `unset PYTHONNOUSERSITE` line.
+- A value that the user chose stays, and so does an `unset SCIKIT_LEARN_DATA` line.
 - For a folder where a tool installs packages, use one in `/cnt_pkg` named after the language, such as `/cnt_pkg/R`.
 - `#ENV_VAR:` alone does not make the helper need an `env.img`. Add `#ENV_REQUIRED:` or `#ENV_PACKAGE:` for that.
 

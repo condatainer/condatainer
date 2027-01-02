@@ -60,20 +60,19 @@ mm pin add python               # Keep python at its installed version
 
 Type `exit` when you are done. The packages stay in `env.img`.
 
+### Other packages
+
+For packages from `pip`, R and other languages, and for PyTorch, see [Languages and Common Cases](languages.md). Some of them need a variable, which you set as described below.
+
 ### Set environment variables
 
-Other tools, such as pip and R, may use packages from your home directory or install them there. Those packages are not part of the environment, so your code can work for you and fail for others. An environment variable tells each tool to use the overlay instead.
-
-Write the variables in a file named after the overlay, with `.env` added. They are set each time the overlay is opened:
+Many tools read their settings from environment variables, such as the folder where they keep their data. Write the variables in a file named after the overlay, with `.env` added. They are set each time the overlay is opened:
 
 ```bash title="env.img.env"
 #DESC: Python for the airway analysis
 
-# A comment, for people who read this file
-PYTHONNOUSERSITE=1
-
-# A note after ##, shown when the container starts
-NLTK_DATA=/cnt_env/share/nltk_data   ## Where NLTK keeps its data
+# A comment, for people who read this file. The note after ## is shown when the container starts
+SCIKIT_LEARN_DATA=/cnt_env/share/scikit_learn_data   ## Data sets that scikit-learn downloads
 
 # A value with spaces
 JAVA_TOOL_OPTIONS=-Xms1g -Xmx8g
@@ -83,86 +82,11 @@ PLOT_LABEL="batch ## 1"
 ```
 
 - `#DESC:` describes the environment. `condatainer inspect env.img` shows it.
-- `PYTHONNOUSERSITE=1` keeps Python and pip away from the packages in your home directory.
 - When you freeze the overlay, its variables and description go into the snapshot. So use paths inside the environment, such as `/cnt_env/share`, which work on any cluster. For reference data, use a [data overlay](overlays.md).
 - `~` and `$HOME` are not expanded.
 - `PATH` cannot be set here. Put programs in `/cnt_env/bin` instead.
 
 To remove a variable after freezing, see [Remove a variable the snapshot sets](#remove-a-variable-the-snapshot-sets).
-
-The next sections give the line for each tool.
-
-### Python packages with pip
-
-Use `mm` first, and `pip` only for a package that Conda does not have. With `PYTHONNOUSERSITE=1` set as above, open the environment and install it:
-
-```bash
-mm install pip
-pip install <package>
-```
-
-### R packages
-
-How you install R packages depends on where R comes from.
-
-**R from Conda** (`r-base`): use `mm`, not `install.packages`. Conda then keeps the packages compatible with each other, and they are in the list that `overlay export` writes. Most CRAN packages are named `r-<name>`, and Bioconductor packages `bioconductor-<name>`:
-
-```bash
-mm install r-base=4.4 r-tidyverse bioconductor-deseq2
-mm pin add r-base=4.4   # Later installs keep R at 4.4.x
-```
-
-**R from an OS overlay** (`r/4.4.3`): use `install.packages` or `pak`. The packages go into `env.img`. Create the two OS overlays first, R itself and the tools that compile R packages:
-
-```bash
-condatainer create r/4.4.3 r-build-essential
-```
-
-If your home directory already has an R library (`~/R`), R uses it first. To keep the packages in `env.img`, add this line:
-
-```bash title="env.img.env"
-R_LIBS_USER=NULL   ## Do not use the R library in the home directory
-```
-
-Then open R with the environment and install packages:
-
-```bash
-condatainer e r/4.4.3 r-build-essential env.img -- R
-```
-
-```r
-install.packages("pak")
-pak::pak("tidyverse")
-```
-
-:::tip
-To install CRAN packages without compiling them, run this in R first. It loads [`p3m-repos.R`](https://github.com/condatainer/cnt/blob/main/assets/helpers/rstudio-server/p3m-repos.R), which points R at prebuilt packages that fit your R version:
-
-```r
-source("https://raw.githubusercontent.com/condatainer/cnt/main/assets/helpers/rstudio-server/p3m-repos.R")
-```
-
-It lasts for one R session, so run it again when you install more packages later.
-:::
-
-To run an R script, load the same overlays:
-
-```bash
-condatainer exec -o r/4.4.3 -o r-build-essential -o env.img Rscript src/script.R
-```
-
-### Other languages
-
-For Go, Node.js and Rust, these lines keep what you install in `env.img`, and you can run the programs by name:
-
-```bash title="env.img.env"
-GOPATH=/ext3/go              ## Go packages
-GOBIN=/cnt_env/bin           ## Programs from go install
-NPM_CONFIG_PREFIX=/cnt_env   ## Packages from npm install -g
-CARGO_INSTALL_ROOT=/cnt_env  ## Programs from cargo install
-```
-
-Julia and Perl from Conda already keep their packages in the environment.
 
 ## Run with it
 
@@ -258,6 +182,8 @@ condatainer exec -o /shared/lab/rnaseq/env.sqf python src/train.py
 ```
 
 When someone needs a new package, the maintainer [adds it](#add-packages-after-freezing) and freezes again, so everyone gets the same update. `env.sqf` can be replaced only while no container is using it.
+
+If the packages need other overlays, such as R or your own system libraries, share those too.
 
 Some helpers, such as RStudio Server, need a writable environment. To run one in the shared folder, see [Use a helper in a shared folder](#use-a-helper-in-a-shared-folder).
 
@@ -361,7 +287,7 @@ A write-protected `env.img` can only be frozen this way.
 An `env.img` on top of a snapshot loads the variables of the snapshot too. To drop one, add an `unset` line to the `.env` file of the `.img`:
 
 ```bash title="env.img.env"
-unset GOPATH
+unset SCIKIT_LEARN_DATA
 ```
 
 The variable is then unset when you use the pair, and the next freeze leaves it out of the new `env.sqf`.

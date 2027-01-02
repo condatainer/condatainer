@@ -86,6 +86,8 @@ Try the dashboard here. In this demo, code-server and xfce4 are already added, a
     - An optional overlay that is not installed is skipped. Click **+** on it to install it too, and **×** to skip it again.
     - Some overlays cannot be installed in the helper's job, such as data overlays. **Start** then shows the [`create`](overlays.md) command to run first.
 
+    To load more overlays in the app, click **Add module overlay**. An OS overlay must be for the system that the helper uses, which is your default one unless the project sets another. See [Keep to one Linux system](languages.md#keep-to-one-linux-system).
+
     The **Defaults** button saves the values you prefer for the selected helper, such as CPUs, memory and the R version. The next start begins with them.
   </TabItem>
   <TabItem label="Environment">
@@ -98,11 +100,13 @@ Try the dashboard here. In this demo, code-server and xfce4 are already added, a
 
     **Plan** only notes the change, and **Start** carries it out in the helper's job. To drop it, click **Discard environment overlay change**. If a package cannot be installed, the helper does not start, and its job log says why.
 
-    A helper can add a [variable](environments.md#set-environment-variables) to `env.img.env`, such as one that keeps the packages in your home directory out of the app. **Start will first** shows it. A value you set yourself stays. To decline the variable, write `unset` and its name in `env.img.env`:
+    A helper can add a [variable](environments.md#set-environment-variables) to `env.img.env`, such as the folder where a tool keeps its data. **Variables** lists it as "added at Start". A value you set yourself stays. To decline the variable, click the pencil next to **Variables**, and add a line with `unset` and its name:
 
     ```bash title="env.img.env"
-    unset PYTHONNOUSERSITE
+    unset SCIKIT_LEARN_DATA
     ```
+
+    **Variables** shows what `env.img.env` sets. To change it, click the pencil, and write one `NAME=value` on each line. To add the lines that a language needs, copy them from [Languages and Common Cases](languages.md). **Save** writes the file at once. For a new overlay that you only planned, the button says **Plan**, and **Start** writes the file. A running helper keeps its old values until you start it again.
 
     To remove a package, run `mm remove` in a terminal that has the environment open, such as [`condatainer e`](environments.md).
   </TabItem>

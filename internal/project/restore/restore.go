@@ -23,6 +23,7 @@ import (
 	"github.com/condatainer/condatainer/internal/logging"
 	"github.com/condatainer/condatainer/internal/project/lock"
 	"github.com/condatainer/condatainer/internal/registry"
+	"github.com/condatainer/condatainer/internal/runtime/apptainer"
 	"github.com/condatainer/condatainer/internal/runtime/usage"
 	"github.com/condatainer/condatainer/internal/scheduler/jobenv"
 	"github.com/condatainer/condatainer/internal/scheduler/model"
@@ -137,6 +138,12 @@ func (r *Report) Complete() bool {
 		len(r.Submitted) == 0
 }
 
+// checkApptainer reports why no apptainer can run a rebuild. Tests replace it.
+var checkApptainer = func() error {
+	_, err := apptainer.Resolve(apptainer.Need{Overlays: true})
+	return err
+}
+
 // Run makes every locked pin available, dependency-first.
 //   - Atomicity is per artifact, not across the project.
 //   - A later failure leaves earlier results in place; they are exact results someone can use, not a partial transaction to roll back, and re-running adopts them.
@@ -210,6 +217,13 @@ func run(ctx context.Context, root string, l *lock.Lock, opts Options) (*Report,
 			report.Problems = append(report.Problems, problem.String())
 		}
 		return report, fmt.Errorf("%w: the checkout changed during planning", ErrIncomplete)
+	}
+
+	// Checked before the first step, so nothing is downloaded or submitted for a rebuild that cannot run.
+	if slices.ContainsFunc(plan.Steps, func(s Step) bool { return s.Action == ActionBuild && len(s.Problems) == 0 }) {
+		if err := checkApptainer(); err != nil {
+			return report, fmt.Errorf("cannot rebuild an overlay: %w", err)
+		}
 	}
 
 	// One directory for every build dependency this restore has to produce, removed

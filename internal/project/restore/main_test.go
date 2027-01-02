@@ -9,6 +9,7 @@ import (
 
 func TestMain(m *testing.M) {
 	cleanup := testenv.Isolate()
+	checkApptainer = func() error { return nil }
 	code := m.Run()
 	cleanup()
 	os.Exit(code)

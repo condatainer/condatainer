@@ -21,6 +21,7 @@ import (
 	"github.com/condatainer/condatainer/internal/image/sif"
 	"github.com/condatainer/condatainer/internal/notation"
 	"github.com/condatainer/condatainer/internal/project"
+	"github.com/condatainer/condatainer/internal/runtime/apptainer"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	execpkg "github.com/condatainer/condatainer/internal/runtime/exec"
 	"github.com/condatainer/condatainer/internal/runtime/hostrun"
@@ -525,6 +526,11 @@ func runScript(cmd *cobra.Command, args []string) error {
 		}
 	}
 	containerFlags = append(containerFlags, slots.Flags()...)
+
+	// Checked before a root is built or a job is submitted, which would only fail on its node.
+	if _, err := apptainer.Resolve(apptainer.Need{Overlays: true}); err != nil {
+		return err
+	}
 
 	// After the dependencies, which may already supply a root, and after the
 	// dry run, which must not build one. The script may be submitted to a node

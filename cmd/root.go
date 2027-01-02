@@ -21,7 +21,6 @@ import (
 	"github.com/condatainer/condatainer/internal/scheduler"
 	"github.com/condatainer/condatainer/internal/scheduler/command"
 	"github.com/condatainer/condatainer/internal/scheduler/model"
-	"github.com/condatainer/condatainer/internal/toolpath"
 	"github.com/condatainer/condatainer/internal/utils"
 	"github.com/spf13/cobra"
 )
@@ -32,8 +31,8 @@ var (
 	yesMode   bool
 )
 
-// needsNoContainer reports whether cmd, or a group it belongs to, runs no container and expands no name, so it needs neither an apptainer nor a default_distro. A search of recipes reads names under the distro, and one of Conda packages does not.
-func needsNoContainer(cmd *cobra.Command) bool {
+// needsNoDistro reports whether cmd, or a group it belongs to, runs no container and expands no name, so it needs no default_distro. A search of recipes reads names under the distro, and one of Conda packages does not.
+func needsNoDistro(cmd *cobra.Command) bool {
 	return cmd == searchCmd && searchConda || belongsTo(cmd, updateCmd, selfUpdateCmd, schedulerCmd, proxyCmd,
 		overlayInspectCmd, overlayCheckCmd, chownCmd, resizeCmd)
 }
@@ -125,21 +124,6 @@ var rootCmd = &cobra.Command{
 		// Step 4b: Inside a job, the job's proxy is the process's own, before any client is made
 		applyJobProxy(cmd)
 
-		// Warn if the host_apptainer cannot be run, or no apptainer is selected: no
-		// host_apptainer and none installed in libexec. Skipped inside a container, where none is reachable, and for all
-		// `config` commands so users can inspect and repair config without
-		// seeing contradictory warnings.
-		isConfigCommand := strings.HasPrefix(cmd.CommandPath(), "condatainer config")
-		noContainer := needsNoContainer(cmd)
-		warnApptainer := !isCompleteRequest && !isConfigCommand && !noContainer && !config.IsInsideContainer()
-		if bad := toolpath.InvalidHostApptainer(); bad != "" && warnApptainer {
-			utils.PrintWarning("The host_apptainer setting %q is not usable.", bad)
-			utils.PrintHint("Fix the path, or run `condatainer config remove host_apptainer`.")
-		} else if _, source := apptainer.Selected(); warnApptainer && source == "" {
-			utils.PrintWarning("Apptainer not accessible.")
-			utils.PrintHint("Run `condatainer update --libexec`, or set host_apptainer.")
-		}
-
 		// Step 5: Apply command-line flags (highest priority)
 		if debugMode {
 			utils.DebugMode = true
@@ -183,8 +167,9 @@ var rootCmd = &cobra.Command{
 		// Everything past config management, the registry and the commands that
 		// need no container expands bare names against the default distro; without
 		// one there is nothing to run. The registry takes full names only.
+		isConfigCommand := strings.HasPrefix(cmd.CommandPath(), "condatainer config")
 		isRegistryCommand := strings.HasPrefix(cmd.CommandPath(), "condatainer registry")
-		if !isCompleteRequest && !isConfigCommand && !isRegistryCommand && !noContainer && cmdName != "help" && !isInternalCommand(cmd) {
+		if !isCompleteRequest && !isConfigCommand && !isRegistryCommand && !needsNoDistro(cmd) && cmdName != "help" && !isInternalCommand(cmd) {
 			if err := ensureDefaultDistro(cmd.Context()); err != nil {
 				ExitWithError("%v", err)
 			}

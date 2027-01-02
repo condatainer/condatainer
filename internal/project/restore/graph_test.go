@@ -145,3 +145,27 @@ func TestRunSubmitsBeforeALocalBuild(t *testing.T) {
 		t.Errorf("a was not submitted before b was built: %q", lines)
 	}
 }
+
+// A rebuild with no apptainer is refused before a job is submitted. A restore that rebuilds nothing never asks.
+func TestRunNeedsAnApptainerOnlyToRebuild(t *testing.T) {
+	refusal := errors.New("no apptainer")
+	before := checkApptainer
+	t.Cleanup(func() { checkApptainer = before })
+	checkApptainer = func() error { return refusal }
+
+	root := projectRoot(t)
+	l := lock.New()
+	if _, err := Run(context.Background(), root, l, Options{lookup: nothingInstalled}); err != nil {
+		t.Errorf("a restore with nothing to rebuild = %v", err)
+	}
+
+	previous := scheduler.ActiveScheduler()
+	t.Cleanup(func() { scheduler.SetActiveScheduler(previous) })
+	sched := &chainScheduler{}
+	scheduler.SetActiveScheduler(sched)
+	const recipe = "#SBATCH --cpus-per-task=2\necho tool\n"
+	l.Pins["tool/1.0"] = pinOf(vendor(t, root, newArtifact(t, "tool/1.0", recipe), recipe))
+	if _, err := Run(context.Background(), root, l, Options{lookup: nothingInstalled, SubmitJobs: true}); !errors.Is(err, refusal) || len(sched.calls) != 0 {
+		t.Errorf("err = %v with %q submitted, want the refusal and no job", err, sched.calls)
+	}
+}

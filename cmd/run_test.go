@@ -14,6 +14,7 @@ import (
 
 	"github.com/condatainer/condatainer/internal/image"
 	"github.com/condatainer/condatainer/internal/project"
+	"github.com/condatainer/condatainer/internal/runtime/apptainer"
 	"github.com/condatainer/condatainer/internal/runtime/container"
 	"github.com/condatainer/condatainer/internal/runtime/hostrun"
 	"github.com/condatainer/condatainer/internal/runtime/runscript"
@@ -726,6 +727,30 @@ func TestDryRunListsTheJobOnlyWhenOneIsSubmitted(t *testing.T) {
 			}
 		})
 	}
+}
+
+// With no usable apptainer, a script for the scheduler is refused before its job is submitted. A dry run still answers.
+func TestRunNeedsAnApptainerBeforeItSubmits(t *testing.T) {
+	settingstest.Override(t, "host_apptainer", "/nonexistent/apptainer")
+	script := filepath.Join(t.TempDir(), "job.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/bash\n#SBATCH --time=1:00:00\ntrue\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	setPlace(t, false, false)
+	useScheduler(t)
+	scheduler.SetActiveScheduler(slurmStub{})
+	if err := runScript(runCmd, []string{script}); !errors.Is(err, apptainer.ErrHostApptainerUnusable) {
+		t.Errorf("runScript = %v, want ErrHostApptainerUnusable", err)
+	}
+
+	before := runDryRun
+	t.Cleanup(func() { runDryRun = before })
+	runDryRun = true
+	captureFile(t, &os.Stdout, func() {
+		if err := runScript(runCmd, []string{script}); err != nil {
+			t.Errorf("a dry run = %v", err)
+		}
+	})
 }
 
 // A submitted job runs `condatainer run` on the compute node, which is a job and must run in place.

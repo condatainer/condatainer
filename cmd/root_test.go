@@ -10,12 +10,12 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// A group and each command below it share the group's start-up: lightweight commands read no host setup, and ones that need no container need no distro.
+// A group and each command below it share the group's start-up: lightweight commands read no host setup, and ones that run no container and expand no name need no distro.
 func TestCommandsSkipTheStartUpTheirGroupSkips(t *testing.T) {
 	tests := []struct {
 		args        []string
 		lightweight bool
-		noContainer bool
+		noDistro    bool
 	}{
 		{[]string{"env", "hook"}, true, false},
 		{[]string{"host-run"}, true, false},
@@ -40,8 +40,8 @@ func TestCommandsSkipTheStartUpTheirGroupSkips(t *testing.T) {
 		if got := isLightweightCommand(cmd); got != tc.lightweight {
 			t.Errorf("isLightweightCommand(%v) = %v, want %v", tc.args, got, tc.lightweight)
 		}
-		if got := needsNoContainer(cmd); got != tc.noContainer {
-			t.Errorf("needsNoContainer(%v) = %v, want %v", tc.args, got, tc.noContainer)
+		if got := needsNoDistro(cmd); got != tc.noDistro {
+			t.Errorf("needsNoDistro(%v) = %v, want %v", tc.args, got, tc.noDistro)
 		}
 	}
 }

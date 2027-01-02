@@ -8,6 +8,8 @@
   - `Overlays`: the launch mounts condatainer's overlays. A host apptainer is refused below the floor, and the refusal names the way out, since a later failure inside Apptainer's mount step would not.
   - `Union`: the launch mounts a read-only `.img`, as "Read-only images" says.
   - `Fakeroot`: the launch uses `--fakeroot`. Only a `.def` build does.
+- A missing apptainer is reported by `Resolve` alone, never at start-up, since most commands run no container.
+  - A command that submits a job calls it first, so the job is not submitted only to fail on its node.
 - The binary is the `host_apptainer` when set, else libexec's. A `host_apptainer` that cannot be run is `ErrHostApptainerUnusable`, never replaced by libexec's, since the user chose it. `Selected` names it and its source without running anything, for the startup warning and the debug line. No apptainer on `PATH` is ever used, so which one runs is always something the user chose.
   - Inside a container only libexec's is used. The host's cannot be assumed to be there, or to be configured the way the host's is.
   - With none bound, the message says to install the toolchain on the host and start the container again.
